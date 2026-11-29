@@ -74,3 +74,34 @@ def test_save_metrics_persistence():
     assert snapshot.id is not None
     assert snapshot.cpu_percent == 33.3
     assert snapshot.swap_total_mb == 2048.0
+
+
+def test_collect_metrics_zero_elapsed_and_counter_reset(monkeypatch):
+    import app.collector as collector_mod
+
+    monkeypatch.setattr(collector_mod.psutil, "cpu_percent", lambda interval=1: 10.0)
+    monkeypatch.setattr(collector_mod.psutil, "cpu_count", lambda logical=True: 4)
+
+    fake_net = MagicMock(bytes_sent=100, bytes_recv=200)
+    monkeypatch.setattr(collector_mod.psutil, "net_io_counters", lambda: fake_net)
+
+    # Zero elapsed time should not raise ZeroDivisionError
+    monkeypatch.setattr(collector_mod, "_prev_net_time", 1000.0)
+    monkeypatch.setattr(collector_mod, "_prev_net_bytes_sent", 50.0)
+    monkeypatch.setattr(collector_mod, "_prev_net_bytes_recv", 50.0)
+    monkeypatch.setattr(collector_mod.time, "time", lambda: 1000.0)
+
+    m1 = collect_metrics()
+    assert m1["net_bytes_sent"] == 0.0
+    assert m1["net_bytes_recv"] == 0.0
+
+    # Counter reset (current < previous) should clamp to 0.0, not negative
+    monkeypatch.setattr(collector_mod, "_prev_net_time", 1000.0)
+    monkeypatch.setattr(collector_mod, "_prev_net_bytes_sent", 5000.0)
+    monkeypatch.setattr(collector_mod, "_prev_net_bytes_recv", 5000.0)
+    monkeypatch.setattr(collector_mod.time, "time", lambda: 1010.0)
+
+    m2 = collect_metrics()
+    assert m2["net_bytes_sent"] == 0.0
+    assert m2["net_bytes_recv"] == 0.0
+
