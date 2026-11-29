@@ -79,8 +79,12 @@ def collect_metrics() -> dict:
 
     if _prev_net_time > 0:
         elapsed = now - _prev_net_time
-        net_bytes_sent_rate = (net.bytes_sent - _prev_net_bytes_sent) / elapsed
-        net_bytes_recv_rate = (net.bytes_recv - _prev_net_bytes_recv) / elapsed
+        if elapsed > 0:
+            net_bytes_sent_rate = max(0.0, (net.bytes_sent - _prev_net_bytes_sent) / elapsed)
+            net_bytes_recv_rate = max(0.0, (net.bytes_recv - _prev_net_bytes_recv) / elapsed)
+        else:
+            net_bytes_sent_rate = 0.0
+            net_bytes_recv_rate = 0.0
     else:
         # First call — no previous snapshot, rate is 0
         net_bytes_sent_rate = 0.0
