@@ -1,20 +1,3 @@
-"""
-ai_analyzer.py — Uses Google Gemini AI to analyze metric trends and detect anomalies.
-
-How the AI analysis works:
-  1. We fetch the last N metric snapshots from the database
-  2. We format them as a table in a text prompt
-  3. We send that prompt to Gemini via the Google AI Studio API
-  4. Gemini responds with a natural-language analysis
-  5. If an anomaly is detected, we trigger an alert
-
-Why AI instead of just rules?
-  - Rules are brittle: CPU at 79% is "fine" but CPU at 79% for 2 hours is NOT
-  - AI understands context: "CPU spiked during a known backup window = normal"
-  - AI can correlate multiple signals: "CPU + RAM both rising = likely memory leak"
-  - AI gives actionable advice: "check top/htop for the offending process"
-"""
-
 import math
 import os
 import logging
@@ -28,12 +11,9 @@ from .database import MetricSnapshot, SessionLocal
 
 logger = logging.getLogger(__name__)
 
-# The Google AI Studio API key is loaded from the environment (set in .env file).
-# Never put your actual key in source code.
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "")
 
 def _parse_analysis_window(default: int = 10) -> int:
-    """Parse AI_ANALYSIS_WINDOW cleanly, enforcing a minimum window of 1 snapshot."""
     try:
         value = int(os.getenv("AI_ANALYSIS_WINDOW", str(default)))
         return value if value >= 1 else default
@@ -41,16 +21,12 @@ def _parse_analysis_window(default: int = 10) -> int:
         return default
 
 
-# How many recent snapshots to include in the AI prompt.
-# 10 snapshots at 60s intervals = last 10 minutes of data.
 ANALYSIS_WINDOW = _parse_analysis_window()
 
-# Model to use. gemini-2.0-flash is fast and cheap; gemini-1.5-pro is smarter.
 AI_MODEL = os.getenv("AI_MODEL", "gemini-2.0-flash")
 
 
 def _fetch_recent_snapshots(db: Session, n: int) -> list[MetricSnapshot]:
-    """Fetch the N most recent metric snapshots from the database."""
     return (
         db.query(MetricSnapshot)
         .order_by(desc(MetricSnapshot.timestamp))
@@ -60,20 +36,11 @@ def _fetch_recent_snapshots(db: Session, n: int) -> list[MetricSnapshot]:
 
 
 def _build_prompt(snapshots: list[MetricSnapshot]) -> str:
-    """
-    Format the snapshots as a structured text table for Gemini to read.
-
-    The prompt engineering here is important:
-    - We give Gemini clear context about what it's looking at
-    - We specify exactly what we want back (structured analysis)
-    - We tell it the format of the response we need
-    """
     if not snapshots:
         return ""
 
-    # Build a simple text table (oldest → newest)
     rows = []
-    for s in reversed(snapshots):  # reverse so time goes forward
+    for s in reversed(snapshots):
         ts = s.timestamp.strftime("%H:%M:%S")
         load = f"{s.load_avg_1:.2f}" if s.load_avg_1 is not None else "N/A"
         rows.append(
@@ -84,7 +51,7 @@ def _build_prompt(snapshots: list[MetricSnapshot]) -> str:
         )
 
     table = "\n".join(rows)
-    latest = snapshots[0]  # most recent
+    latest = snapshots[0]
 
     prompt = f"""You are an expert Linux system administrator analyzing server metrics.
 
@@ -118,21 +85,6 @@ Rules:
 
 
 def analyze_metrics(db: Session | None = None) -> dict:
-    """
-    Fetch recent metrics and ask Gemini to analyze them.
-
-    Returns a dict:
-        {
-            "anomaly_detected": bool,
-            "severity": "none" | "warning" | "critical",
-            "summary": str,
-            "analysis": str,
-            "recommended_action": str,
-            "raw_response": str,
-        }
-
-    Returns a safe default dict if AI is not configured or fails.
-    """
     default = {
         "anomaly_detected": False,
         "severity": "none",
@@ -161,11 +113,8 @@ def analyze_metrics(db: Session | None = None) -> dict:
 
         prompt = _build_prompt(snapshots)
 
-        # Configure the Gemini client with our API key
         genai.configure(api_key=GOOGLE_API_KEY)
 
-        # GenerativeModel selects which Gemini model to use.
-        # generate_content() sends the prompt and returns the response.
         model = genai.GenerativeModel(AI_MODEL)
         response = model.generate_content(prompt)
 
@@ -193,12 +142,6 @@ def analyze_metrics(db: Session | None = None) -> dict:
 
 
 def _parse_ai_response(text: str) -> dict:
-    """
-    Parse Gemini's structured response into a Python dict.
-
-    We use robust line-by-line parsing that handles potential markdown bolding (**KEY:**).
-    If Gemini goes off-format, we fall back to safe defaults.
-    """
     result = {
         "anomaly_detected": False,
         "severity": "none",
@@ -213,7 +156,6 @@ def _parse_ai_response(text: str) -> dict:
         return result
 
     for line in text.strip().splitlines():
-        # Strip potential markdown formatting like **KEY:**
         clean_line = line.strip().replace("**", "")
         if clean_line.startswith("ANOMALY_DETECTED:"):
             val = clean_line.split(":", 1)[1].strip().upper()
@@ -241,7 +183,6 @@ def _parse_ai_response(text: str) -> dict:
         elif clean_line.startswith("RECOMMENDED_ACTION:"):
             result["recommended_action"] = clean_line.split(":", 1)[1].strip()
 
-    # Harmonize risk_level if not explicitly set
     if result["risk_level"] == "low":
         if result["severity"] == "critical":
             result["risk_level"] = "critical"
