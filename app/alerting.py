@@ -31,25 +31,47 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL", "")
 DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "")
 
+def _safe_int_env(name: str, default: int, min_value: int = 0) -> int:
+    try:
+        val = int(os.getenv(name, str(default)))
+        return val if val >= min_value else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float_env(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
 # How long to suppress duplicate alerts for the same alert_type (default: 15 min).
 # Example: if CPU is high for 30 minutes, only 2 alerts fire instead of 30.
-ALERT_COOLDOWN_SECONDS = int(os.getenv("ALERT_COOLDOWN_SECONDS", "900"))
+ALERT_COOLDOWN_SECONDS = _safe_int_env("ALERT_COOLDOWN_SECONDS", 900, min_value=0)
 
 # Threshold limits (configurable via environment variables)
-CPU_WARN_THRESHOLD = float(os.getenv("CPU_WARN_THRESHOLD", "80.0"))
-CPU_CRIT_THRESHOLD = float(os.getenv("CPU_CRIT_THRESHOLD", "95.0"))
-RAM_WARN_THRESHOLD = float(os.getenv("RAM_WARN_THRESHOLD", "85.0"))
-RAM_CRIT_THRESHOLD = float(os.getenv("RAM_CRIT_THRESHOLD", "95.0"))
-DISK_WARN_THRESHOLD = float(os.getenv("DISK_WARN_THRESHOLD", "85.0"))
-DISK_CRIT_THRESHOLD = float(os.getenv("DISK_CRIT_THRESHOLD", "95.0"))
+CPU_WARN_THRESHOLD = _safe_float_env("CPU_WARN_THRESHOLD", 80.0)
+CPU_CRIT_THRESHOLD = _safe_float_env("CPU_CRIT_THRESHOLD", 95.0)
+RAM_WARN_THRESHOLD = _safe_float_env("RAM_WARN_THRESHOLD", 85.0)
+RAM_CRIT_THRESHOLD = _safe_float_env("RAM_CRIT_THRESHOLD", 95.0)
+DISK_WARN_THRESHOLD = _safe_float_env("DISK_WARN_THRESHOLD", 85.0)
+DISK_CRIT_THRESHOLD = _safe_float_env("DISK_CRIT_THRESHOLD", 95.0)
 
 # In-memory cooldown tracker: alert_type → last time an alert was successfully sent.
 # This resets on container restart, which is acceptable — a fresh start should alert.
 _alert_cooldowns: dict[str, datetime] = {}
 
 
+def reset_cooldowns() -> None:
+    """Clear tracked alert cooldown timestamps."""
+    _alert_cooldowns.clear()
+
+
 def _is_on_cooldown(alert_type: str) -> bool:
     """Return True if this alert type was sent recently and should be suppressed."""
+    if ALERT_COOLDOWN_SECONDS <= 0:
+        return False
     last = _alert_cooldowns.get(alert_type)
     if last is None:
         return False

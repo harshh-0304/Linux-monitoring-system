@@ -105,3 +105,28 @@ def test_collect_metrics_zero_elapsed_and_counter_reset(monkeypatch):
     assert m2["net_bytes_sent"] == 0.0
     assert m2["net_bytes_recv"] == 0.0
 
+
+def test_collect_metrics_respects_disk_monitor_path_and_falls_back(monkeypatch):
+    import app.collector as collector_mod
+
+    seen_paths = []
+    fake_disk = MagicMock(total=100 * (1024 ** 3), used=40 * (1024 ** 3), percent=40.0)
+
+    def fake_disk_usage(path):
+        seen_paths.append(path)
+        if path == "/nonexistent-mount":
+            raise FileNotFoundError("no such mount")
+        return fake_disk
+
+    monkeypatch.setattr(collector_mod.psutil, "cpu_percent", lambda interval=1: 5.0)
+    monkeypatch.setattr(collector_mod.psutil, "disk_usage", fake_disk_usage)
+
+    monkeypatch.setenv("DISK_MONITOR_PATH", "/custom-mount")
+    collect_metrics()
+    assert seen_paths[-1] == "/custom-mount"
+
+    monkeypatch.setenv("DISK_MONITOR_PATH", "/nonexistent-mount")
+    metrics = collect_metrics()
+    assert seen_paths[-2:] == ["/nonexistent-mount", "/"]
+    assert metrics["disk_percent"] == 40.0
+

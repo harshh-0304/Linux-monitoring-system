@@ -8,6 +8,7 @@ import pytest
 
 from app.alerting import (
     check_thresholds,
+    reset_cooldowns,
     _format_message,
     _is_on_cooldown,
     _mark_sent,
@@ -141,3 +142,15 @@ def test_send_alert_suppressed_on_cooldown(monkeypatch):
     result = asyncio.run(send_telegram_alert("cpu_high", "warning", "msg"))
     assert result is False
     assert captured["status"] == "suppressed"
+
+
+def test_zero_cooldown_disables_suppression_and_reset_clears(monkeypatch):
+    _mark_sent("ram_high")
+    assert _is_on_cooldown("ram_high") is True
+
+    monkeypatch.setattr("app.alerting.ALERT_COOLDOWN_SECONDS", 0)
+    assert _is_on_cooldown("ram_high") is False
+
+    monkeypatch.undo()
+    reset_cooldowns()
+    assert _is_on_cooldown("ram_high") is False

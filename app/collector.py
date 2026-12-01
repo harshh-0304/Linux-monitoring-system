@@ -7,6 +7,7 @@ On Linux it reads from /proc and /sys — the virtual filesystems that expose
 kernel data to user-space programs.
 """
 
+import os
 import time
 import logging
 from datetime import datetime, timezone
@@ -65,8 +66,16 @@ def collect_metrics() -> dict:
     swap_used_mb = swap.used / (1024 ** 2)
     swap_percent = swap.percent
 
-    # --- Disk (root partition) ---
-    disk = psutil.disk_usage("/")
+    # --- Disk (configurable mount path with root fallback) ---
+    disk_path = os.getenv("DISK_MONITOR_PATH", "/").strip() or "/"
+    try:
+        disk = psutil.disk_usage(disk_path)
+    except OSError as exc:
+        if disk_path != "/":
+            logger.warning("DISK_MONITOR_PATH %r unavailable (%s); falling back to '/'", disk_path, exc)
+            disk = psutil.disk_usage("/")
+        else:
+            raise
     disk_total_gb = disk.total / (1024 ** 3)
     disk_used_gb = disk.used / (1024 ** 3)
     disk_percent = disk.percent
