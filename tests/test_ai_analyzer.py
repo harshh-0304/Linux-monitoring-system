@@ -5,7 +5,7 @@ Unit tests for the AI analyzer prompt construction and response parsing.
 from datetime import datetime, timezone
 import pytest
 
-from app.ai_analyzer import _parse_ai_response, _build_prompt
+from app.ai_analyzer import _parse_ai_response, _parse_analysis_window, _build_prompt
 from app.database import MetricSnapshot
 
 
@@ -76,3 +76,24 @@ def test_build_prompt():
     assert "CPU:  55.0%" in prompt
     assert "CPU cores: 8" in prompt
     assert "ANOMALY_DETECTED:" in prompt
+
+
+def test_parse_ai_response_handles_empty_and_non_finite_confidence():
+    empty_res = _parse_ai_response("")
+    assert empty_res["anomaly_detected"] is False
+    assert empty_res["confidence_score"] == 90
+
+    inf_res = _parse_ai_response("CONFIDENCE_SCORE: inf\nSEVERITY: warning")
+    assert inf_res["confidence_score"] == 90
+    assert inf_res["risk_level"] == "medium"
+
+
+def test_parse_analysis_window_guards_invalid_and_nonpositive(monkeypatch):
+    monkeypatch.setenv("AI_ANALYSIS_WINDOW", "0")
+    assert _parse_analysis_window() == 10
+
+    monkeypatch.setenv("AI_ANALYSIS_WINDOW", "invalid")
+    assert _parse_analysis_window() == 10
+
+    monkeypatch.setenv("AI_ANALYSIS_WINDOW", "25")
+    assert _parse_analysis_window() == 25

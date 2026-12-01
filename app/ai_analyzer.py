@@ -15,6 +15,7 @@ Why AI instead of just rules?
   - AI gives actionable advice: "check top/htop for the offending process"
 """
 
+import math
 import os
 import logging
 from datetime import datetime, timedelta
@@ -31,9 +32,18 @@ logger = logging.getLogger(__name__)
 # Never put your actual key in source code.
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "")
 
+def _parse_analysis_window(default: int = 10) -> int:
+    """Parse AI_ANALYSIS_WINDOW cleanly, enforcing a minimum window of 1 snapshot."""
+    try:
+        value = int(os.getenv("AI_ANALYSIS_WINDOW", str(default)))
+        return value if value >= 1 else default
+    except (TypeError, ValueError):
+        return default
+
+
 # How many recent snapshots to include in the AI prompt.
 # 10 snapshots at 60s intervals = last 10 minutes of data.
-ANALYSIS_WINDOW = int(os.getenv("AI_ANALYSIS_WINDOW", "10"))
+ANALYSIS_WINDOW = _parse_analysis_window()
 
 # Model to use. gemini-2.0-flash is fast and cheap; gemini-1.5-pro is smarter.
 AI_MODEL = os.getenv("AI_MODEL", "gemini-2.0-flash")
@@ -159,7 +169,10 @@ def analyze_metrics(db: Session | None = None) -> dict:
         model = genai.GenerativeModel(AI_MODEL)
         response = model.generate_content(prompt)
 
-        raw = response.text
+        raw = getattr(response, "text", None) or ""
+        if not raw.strip():
+            logger.warning("Gemini returned an empty response body")
+            return default
         result = _parse_ai_response(raw)
         result["raw_response"] = raw
         return result
@@ -196,6 +209,9 @@ def _parse_ai_response(text: str) -> dict:
         "recommended_action": "",
     }
 
+    if not isinstance(text, str) or not text.strip():
+        return result
+
     for line in text.strip().splitlines():
         # Strip potential markdown formatting like **KEY:**
         clean_line = line.strip().replace("**", "")
@@ -213,9 +229,10 @@ def _parse_ai_response(text: str) -> dict:
         elif clean_line.startswith("CONFIDENCE_SCORE:"):
             val = clean_line.split(":", 1)[1].strip().rstrip("%")
             try:
-                score = int(float(val))
-                result["confidence_score"] = max(0, min(100, score))
-            except ValueError:
+                parsed = float(val)
+                if math.isfinite(parsed):
+                    result["confidence_score"] = max(0, min(100, int(parsed)))
+            except (ValueError, OverflowError):
                 pass
         elif clean_line.startswith("SUMMARY:"):
             result["summary"] = clean_line.split(":", 1)[1].strip()
