@@ -243,3 +243,35 @@ def test_alerts_resolved_filter(seeded_client):
     resolved_res = seeded_client.get("/alerts?hours=24&resolved=true")
     assert resolved_res.status_code == 200
     assert all(a["is_resolved"] is True for a in resolved_res.json())
+
+
+def test_alerts_invalid_severity_422(seeded_client):
+    res = seeded_client.get("/alerts?severity=bogus")
+    assert res.status_code == 422
+
+
+def test_resolve_alert_preserves_original_timestamp(seeded_client):
+    first = seeded_client.patch("/alerts/1/resolve")
+    assert first.status_code == 200
+    first_ts = first.json()["resolved_at"]
+    assert first.json()["is_resolved"] is True
+
+    second = seeded_client.patch("/alerts/1/resolve")
+    assert second.status_code == 200
+    assert second.json()["resolved_at"] == first_ts
+
+
+def test_api_key_middleware_enforces_constant_time_key(seeded_client, monkeypatch):
+    monkeypatch.setattr("app.main._API_KEY", "secret-test-key")
+
+    missing = seeded_client.get("/metrics")
+    assert missing.status_code == 403
+
+    wrong = seeded_client.get("/metrics", headers={"X-API-Key": "wrong-key"})
+    assert wrong.status_code == 403
+
+    open_path = seeded_client.get("/readyz")
+    assert open_path.status_code != 403
+
+    valid = seeded_client.get("/metrics", headers={"X-API-Key": "secret-test-key"})
+    assert valid.status_code == 200

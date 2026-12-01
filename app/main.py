@@ -15,6 +15,7 @@ When you run this app, FastAPI auto-generates interactive API docs at:
 """
 
 import csv
+import hmac
 import io
 import logging
 import os
@@ -259,7 +260,7 @@ async def api_key_middleware(request: Request, call_next):
     if request.method == "OPTIONS" or not _API_KEY or request.url.path in _OPEN_PATHS:
         return await call_next(request)
     key = request.headers.get("X-API-Key", "")
-    if key != _API_KEY:
+    if not hmac.compare_digest(key.encode("utf-8"), _API_KEY.encode("utf-8")):
         return JSONResponse(
             status_code=403,
             content={"detail": "Invalid or missing API key. Add header: X-API-Key: <key>"},
@@ -525,7 +526,11 @@ def export_metrics(
 )
 def get_alerts(
     hours: int = Query(default=24, ge=1, le=168),
-    severity: Optional[str] = Query(default=None, description="Filter by severity: warning or critical"),
+    severity: Optional[str] = Query(
+        default=None,
+        pattern="^(warning|critical)$",
+        description="Filter by severity: warning or critical",
+    ),
     resolved: Optional[bool] = Query(default=None, description="Filter by resolution status"),
     limit: int = Query(default=100, ge=1, le=1000, description="Max number of records"),
     offset: int = Query(default=0, ge=0, description="Number of records to skip (pagination)"),
@@ -558,10 +563,11 @@ def resolve_alert(alert_id: int, db: Session = Depends(get_db)):
     if not alert:
         raise HTTPException(status_code=404, detail="Alert not found")
 
-    alert.is_resolved = True
-    alert.resolved_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(alert)
+    if not alert.is_resolved:
+        alert.is_resolved = True
+        alert.resolved_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(alert)
     return alert
 
 
