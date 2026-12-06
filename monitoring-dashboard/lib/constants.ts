@@ -1,22 +1,17 @@
-// ── Application constants ──
-
 export const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME || "Linux Server Monitor";
 export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || "1.0.0";
 
-// ── API ──
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-export const API_KEY = process.env.NEXT_PUBLIC_API_KEY || "";
+export const API_BASE_URL =
+  process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-// ── Refresh intervals (ms) ──
-export const DEFAULT_REFRESH_INTERVAL = Number(
-  process.env.NEXT_PUBLIC_REFRESH_INTERVAL || "30000"
-);
+const parsedRefresh = Number(process.env.NEXT_PUBLIC_REFRESH_INTERVAL || "30000");
+export const DEFAULT_REFRESH_INTERVAL =
+  Number.isFinite(parsedRefresh) && parsedRefresh >= 1000 ? parsedRefresh : 30_000;
 
-export const FAST_REFRESH_INTERVAL = 10_000; // 10s for live metrics
-export const NORMAL_REFRESH_INTERVAL = 30_000; // 30s for most data
-export const SLOW_REFRESH_INTERVAL = 60_000; // 60s for history
+export const FAST_REFRESH_INTERVAL = 10_000;
+export const NORMAL_REFRESH_INTERVAL = 30_000;
+export const SLOW_REFRESH_INTERVAL = 60_000;
 
-// ── Time ranges for metrics ──
 export const TIME_RANGES = [
   { label: "Last 1 hour", hours: 1 },
   { label: "Last 6 hours", hours: 6 },
@@ -25,7 +20,6 @@ export const TIME_RANGES = [
   { label: "Last 7 days", hours: 168 },
 ] as const;
 
-// ── Alert severity colors ──
 export const SEVERITY_COLORS = {
   critical: {
     bg: "bg-red-500/10",
@@ -50,7 +44,6 @@ export const SEVERITY_COLORS = {
   },
 } as const;
 
-// ── Telegram status colors ──
 export const TELEGRAM_STATUS_COLORS: Record<string, string> = {
   sent: "text-emerald-400",
   suppressed: "text-amber-400",
@@ -58,7 +51,6 @@ export const TELEGRAM_STATUS_COLORS: Record<string, string> = {
   pending: "text-gray-400",
 };
 
-// ── Metric display config ──
 export const METRIC_CONFIG = {
   cpu: {
     label: "CPU",
@@ -86,7 +78,6 @@ export const METRIC_CONFIG = {
   },
 } as const;
 
-// ── Navigation ──
 export const NAV_ITEMS = [
   { label: "Dashboard", href: "/", icon: "LayoutDashboard" },
   { label: "Metrics", href: "/metrics", icon: "BarChart3" },
@@ -95,6 +86,5 @@ export const NAV_ITEMS = [
   { label: "System Health", href: "/health", icon: "Activity" },
 ] as const;
 
-// ── Mock data flag ──
 export const USE_MOCK_DATA =
   process.env.NEXT_PUBLIC_USE_MOCK_DATA === "true";

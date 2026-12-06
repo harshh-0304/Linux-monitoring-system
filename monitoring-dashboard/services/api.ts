@@ -1,13 +1,10 @@
 import axios from "axios";
-import { API_BASE_URL, API_KEY, USE_MOCK_DATA } from "@/lib/constants";
+import { API_BASE_URL, USE_MOCK_DATA } from "@/lib/constants";
 import type { ApiError } from "@/types/api";
 
-// ── Axios instance with base config ──
-// Route through Next.js /api proxy to avoid CORS entirely.
-// next.config.ts rewrites /api/:path* → backend/:path*
 const isServer = typeof window === "undefined";
-const proxyBase = "/api"; // browser → Next.js proxy → backend
-const directBase = API_BASE_URL; // server-side (SSR) → direct backend
+const proxyBase = "/api";
+const directBase = API_BASE_URL;
 
 export const apiClient = axios.create({
   baseURL: isServer ? directBase : proxyBase,
@@ -17,41 +14,53 @@ export const apiClient = axios.create({
   },
 });
 
-// ── Attach API key to every request ──
 apiClient.interceptors.request.use((config) => {
-  if (API_KEY) {
-    config.headers["X-API-Key"] = API_KEY;
+  if (isServer) {
+    const serverKey = process.env.API_KEY?.trim();
+    if (serverKey) {
+      config.headers["X-API-Key"] = serverKey;
+    }
   }
   return config;
 });
 
-// ── Normalize errors ──
+function extractApiErrorMessage(raw: unknown): string {
+  if (typeof raw === "string" && raw.trim()) {
+    return raw.trim();
+  }
+  if (raw && typeof raw === "object" && "detail" in raw) {
+    const detail = (raw as ApiError).detail;
+    if (typeof detail === "string" && detail.trim()) {
+      return detail;
+    }
+    if (Array.isArray(detail) && detail[0]?.msg) {
+      return detail[0].msg;
+    }
+  }
+  return "An unexpected error occurred";
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response) {
-      const data = error.response.data as ApiError;
-      const message =
-        typeof data.detail === "string"
-          ? data.detail
-          : data.detail?.[0]?.msg || "An unexpected error occurred";
-      return Promise.reject(new Error(message));
+    if (error?.response) {
+      return Promise.reject(new Error(extractApiErrorMessage(error.response.data)));
     }
-    if (error.request) {
-      return Promise.reject(new Error("No response from server. Check if the backend is running."));
+    if (error?.request) {
+      return Promise.reject(
+        new Error("No response from server. Check if the backend is running.")
+      );
     }
-    return Promise.reject(new Error(error.message || "Request failed"));
+    return Promise.reject(new Error(error?.message || "Request failed"));
   }
 );
 
-// ── Helper: wrap API calls with mock data fallback ──
 export async function apiCall<T>(
   fetcher: () => Promise<T>,
   mockFallback: () => T
 ): Promise<T> {
   if (USE_MOCK_DATA) {
-    // Simulate network delay
-    await new Promise((r) => setTimeout(r, 200 + Math.random() * 300));
+    await new Promise((r) => setTimeout(r, 150));
     return mockFallback();
   }
   return fetcher();
