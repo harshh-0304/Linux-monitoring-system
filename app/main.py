@@ -1,4 +1,6 @@
+from contextlib import asynccontextmanager
 import csv
+from datetime import datetime, timedelta, timezone
 import hmac
 import io
 import logging
@@ -6,23 +8,21 @@ import os
 import platform
 import socket
 import time
-from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 
-import psutil
-from fastapi import FastAPI, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
+import psutil
 from pydantic import BaseModel
+from sqlalchemy import case, desc, func
 from sqlalchemy.orm import Session
-from sqlalchemy import desc, func
 
-from .database import get_db, init_db, MetricSnapshot, Alert
+from .ai_analyzer import analyze_metrics, get_latest_ai_analysis
+from .alerting import _safe_int_env, send_telegram_alert
 from .collector import collect_and_save, collect_metrics
-from .ai_analyzer import analyze_metrics
-from .alerting import send_telegram_alert
-from .scheduler import start_scheduler, stop_scheduler, is_scheduler_healthy
+from .database import Alert, MetricSnapshot, get_db, init_db
+from .scheduler import is_scheduler_healthy, start_scheduler, stop_scheduler
 
 logging.basicConfig(
     level=logging.INFO,
@@ -32,7 +32,17 @@ logger = logging.getLogger(__name__)
 
 
 def _collect_interval_seconds() -> int:
-    return int(os.getenv("COLLECT_INTERVAL_SECONDS", "60"))
+    return _safe_int_env("COLLECT_INTERVAL_SECONDS", 60, min_value=5)
+
+
+def _escape_csv_cell(value: Any) -> Any:
+    if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{value}"
+    return value
+
+
+def _normalize_utc(ts: datetime) -> datetime:
+    return ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts
 
 
 class MetricResponse(BaseModel):
@@ -181,14 +191,12 @@ app = FastAPI(
 _DEFAULT_ORIGINS = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
-    "https://monitoring-dashboard-production-eb4c.up.railway.app",
-    "https://resilient-perfection-production-3d3e.up.railway.app",
 ]
 
 
 def _resolve_allowed_origins(env_value: str) -> list[str]:
     extra = [o.strip() for o in (env_value or "").split(",") if o.strip()]
-    return _DEFAULT_ORIGINS + extra
+    return list(dict.fromkeys(_DEFAULT_ORIGINS + extra))
 
 
 _allowed_origins = _resolve_allowed_origins(os.getenv("ALLOWED_ORIGINS", ""))
@@ -197,17 +205,25 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Content-Type", "X-API-Key", "Authorization"],
 )
 
-_API_KEY = os.getenv("API_KEY", "")
+_API_KEY = os.getenv("API_KEY", "").strip()
+_IS_PRODUCTION = os.getenv("ENVIRONMENT", "").strip().lower() == "production"
 _OPEN_PATHS = {"/", "/readyz", "/docs", "/openapi.json", "/redoc"}
 
 
 @app.middleware("http")
 async def api_key_middleware(request: Request, call_next):
-    if request.method == "OPTIONS" or not _API_KEY or request.url.path in _OPEN_PATHS:
+    if request.method == "OPTIONS" or request.url.path in _OPEN_PATHS:
+        return await call_next(request)
+    if not _API_KEY:
+        if _IS_PRODUCTION:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Server authentication is not configured"},
+            )
         return await call_next(request)
     key = request.headers.get("X-API-Key", "")
     if not hmac.compare_digest(key.encode("utf-8"), _API_KEY.encode("utf-8")):
@@ -234,9 +250,7 @@ def readyz(db: Session = Depends(get_db)):
 
     recent = db.query(MetricSnapshot).order_by(desc(MetricSnapshot.timestamp)).first()
     if recent:
-        ts = recent.timestamp
-        if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=timezone.utc)
+        ts = _normalize_utc(recent.timestamp)
         age_seconds = (datetime.now(timezone.utc) - ts).total_seconds()
         if age_seconds > collect_interval * 3:
             issues.append(
@@ -256,8 +270,7 @@ def readyz(db: Session = Depends(get_db)):
 
 @app.get("/metrics/current", summary="Get current live metrics")
 def get_current_metrics():
-    metrics = collect_metrics()
-    return metrics
+    return collect_metrics()
 
 
 @app.get(
@@ -272,7 +285,7 @@ def get_metrics(
     db: Session = Depends(get_db),
 ):
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
-    snapshots = (
+    return (
         db.query(MetricSnapshot)
         .filter(MetricSnapshot.timestamp >= since)
         .order_by(desc(MetricSnapshot.timestamp))
@@ -280,7 +293,6 @@ def get_metrics(
         .limit(limit)
         .all()
     )
-    return snapshots
 
 
 @app.get(
@@ -320,8 +332,6 @@ def get_stats(
         func.avg(MetricSnapshot.disk_percent).label("avg_disk"),
         func.min(MetricSnapshot.disk_percent).label("min_disk"),
         func.max(MetricSnapshot.disk_percent).label("max_disk"),
-        func.sum(MetricSnapshot.net_bytes_sent).label("sum_net_sent"),
-        func.sum(MetricSnapshot.net_bytes_recv).label("sum_net_recv"),
         func.count(MetricSnapshot.id).label("count"),
     ).filter(MetricSnapshot.timestamp >= since).first()
 
@@ -329,8 +339,31 @@ def get_stats(
         raise HTTPException(status_code=404, detail="No data found for the specified period")
 
     collect_interval = _collect_interval_seconds()
-    total_net_sent_mb = round(((result.sum_net_sent or 0.0) * collect_interval) / (1024 ** 2), 2)
-    total_net_recv_mb = round(((result.sum_net_recv or 0.0) * collect_interval) / (1024 ** 2), 2)
+    max_step = float(collect_interval * 5)
+    net_rows = (
+        db.query(
+            MetricSnapshot.timestamp,
+            MetricSnapshot.net_bytes_sent,
+            MetricSnapshot.net_bytes_recv,
+        )
+        .filter(MetricSnapshot.timestamp >= since)
+        .order_by(MetricSnapshot.timestamp.asc())
+        .all()
+    )
+
+    total_sent_bytes = 0.0
+    total_recv_bytes = 0.0
+    prev_ts: Optional[datetime] = None
+    for row_ts, sent_rate, recv_rate in net_rows:
+        curr_ts = _normalize_utc(row_ts)
+        if prev_ts is None:
+            dt = float(collect_interval)
+        else:
+            raw_dt = (curr_ts - prev_ts).total_seconds()
+            dt = max(0.0, min(raw_dt, max_step))
+        total_sent_bytes += max(0.0, sent_rate or 0.0) * dt
+        total_recv_bytes += max(0.0, recv_rate or 0.0) * dt
+        prev_ts = curr_ts
 
     return StatsResponse(
         avg_cpu_percent=round(result.avg_cpu or 0, 2),
@@ -342,8 +375,8 @@ def get_stats(
         avg_disk_percent=round(result.avg_disk or 0, 2),
         min_disk_percent=round(result.min_disk or 0, 2),
         max_disk_percent=round(result.max_disk or 0, 2),
-        total_net_sent_mb=total_net_sent_mb,
-        total_net_recv_mb=total_net_recv_mb,
+        total_net_sent_mb=round(total_sent_bytes / (1024 ** 2), 2),
+        total_net_recv_mb=round(total_recv_bytes / (1024 ** 2), 2),
         snapshot_count=result.count,
         period_hours=hours,
     )
@@ -375,6 +408,9 @@ def export_metrics(
                 "ram_total_mb": s.ram_total_mb,
                 "ram_used_mb": s.ram_used_mb,
                 "ram_percent": s.ram_percent,
+                "swap_total_mb": s.swap_total_mb,
+                "swap_used_mb": s.swap_used_mb,
+                "swap_percent": s.swap_percent,
                 "disk_total_gb": s.disk_total_gb,
                 "disk_used_gb": s.disk_used_gb,
                 "disk_percent": s.disk_percent,
@@ -391,34 +427,45 @@ def export_metrics(
             headers={"Content-Disposition": f"attachment; filename=metrics_{timestamp_str}.json"},
         )
 
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow([
-        "timestamp", "cpu_percent", "cpu_count", "ram_total_mb", "ram_used_mb",
-        "ram_percent", "disk_total_gb", "disk_used_gb", "disk_percent",
-        "net_bytes_sent", "net_bytes_recv", "load_avg_1", "load_avg_5", "load_avg_15"
-    ])
-
-    for s in snapshots:
+    def _csv_rows():
+        buf = io.StringIO()
+        writer = csv.writer(buf)
         writer.writerow([
-            s.timestamp.isoformat(),
-            s.cpu_percent,
-            s.cpu_count,
-            s.ram_total_mb,
-            s.ram_used_mb,
-            s.ram_percent,
-            s.disk_total_gb,
-            s.disk_used_gb,
-            s.disk_percent,
-            s.net_bytes_sent,
-            s.net_bytes_recv,
-            s.load_avg_1,
-            s.load_avg_5,
-            s.load_avg_15,
+            "timestamp", "cpu_percent", "cpu_count", "ram_total_mb", "ram_used_mb",
+            "ram_percent", "swap_total_mb", "swap_used_mb", "swap_percent",
+            "disk_total_gb", "disk_used_gb", "disk_percent",
+            "net_bytes_sent", "net_bytes_recv", "load_avg_1", "load_avg_5", "load_avg_15",
         ])
+        yield buf.getvalue()
+        buf.seek(0)
+        buf.truncate(0)
 
-    return Response(
-        content=output.getvalue(),
+        for s in snapshots:
+            writer.writerow([
+                _escape_csv_cell(s.timestamp.isoformat()),
+                s.cpu_percent,
+                s.cpu_count,
+                s.ram_total_mb,
+                s.ram_used_mb,
+                s.ram_percent,
+                s.swap_total_mb,
+                s.swap_used_mb,
+                s.swap_percent,
+                s.disk_total_gb,
+                s.disk_used_gb,
+                s.disk_percent,
+                s.net_bytes_sent,
+                s.net_bytes_recv,
+                s.load_avg_1,
+                s.load_avg_5,
+                s.load_avg_15,
+            ])
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate(0)
+
+    return StreamingResponse(
+        _csv_rows(),
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename=metrics_{timestamp_str}.csv"},
     )
@@ -482,21 +529,29 @@ def get_alert_stats(
     db: Session = Depends(get_db),
 ):
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
-    alerts = db.query(Alert).filter(Alert.timestamp >= since).all()
+    agg = db.query(
+        func.count(Alert.id).label("total"),
+        func.sum(case((Alert.is_resolved.is_(True), 1), else_=0)).label("resolved"),
+        func.sum(case((Alert.severity == "critical", 1), else_=0)).label("critical"),
+        func.sum(case((Alert.severity == "warning", 1), else_=0)).label("warning"),
+    ).filter(Alert.timestamp >= since).first()
 
-    total = len(alerts)
-    resolved = sum(1 for a in alerts if a.is_resolved)
-    open_count = total - resolved
-    critical = sum(1 for a in alerts if a.severity == "critical")
-    warning = sum(1 for a in alerts if a.severity == "warning")
+    total = int(agg.total or 0) if agg else 0
+    resolved = int(agg.resolved or 0) if agg else 0
+    critical = int(agg.critical or 0) if agg else 0
+    warning = int(agg.warning or 0) if agg else 0
 
-    breakdown: dict[str, int] = {}
-    for a in alerts:
-        breakdown[a.alert_type] = breakdown.get(a.alert_type, 0) + 1
+    type_rows = (
+        db.query(Alert.alert_type, func.count(Alert.id))
+        .filter(Alert.timestamp >= since)
+        .group_by(Alert.alert_type)
+        .all()
+    )
+    breakdown = {alert_type: int(cnt) for alert_type, cnt in type_rows}
 
     return AlertStatsResponse(
         total_alerts=total,
-        open_alerts=open_count,
+        open_alerts=total - resolved,
         resolved_alerts=resolved,
         critical_alerts=critical,
         warning_alerts=warning,
@@ -517,9 +572,54 @@ def trigger_collection():
     }
 
 
+@app.get("/ai/latest", summary="Get latest cached AI analysis without spending quota")
+def get_latest_ai(db: Session = Depends(get_db)):
+    cached = get_latest_ai_analysis()
+    if cached is not None:
+        return cached
+
+    latest_alert = (
+        db.query(Alert)
+        .filter(Alert.alert_type == "ai_anomaly")
+        .order_by(desc(Alert.timestamp))
+        .first()
+    )
+    if latest_alert is not None:
+        return {
+            "anomaly_detected": True,
+            "severity": latest_alert.severity,
+            "risk_level": "critical" if latest_alert.severity == "critical" else "medium",
+            "confidence_score": 90,
+            "summary": latest_alert.message,
+            "analysis": latest_alert.ai_analysis or "",
+            "recommended_action": "",
+            "raw_response": "",
+            "status": "ok",
+            "analyzed_at": _normalize_utc(latest_alert.timestamp).isoformat(),
+        }
+
+    return {
+        "anomaly_detected": False,
+        "severity": "none",
+        "risk_level": "low",
+        "confidence_score": 0,
+        "summary": "No AI analysis has run yet. Trigger a manual scan or wait for the scheduled job.",
+        "analysis": "",
+        "recommended_action": "",
+        "raw_response": "",
+        "status": "pending",
+        "analyzed_at": None,
+    }
+
+
 @app.post("/ai/analyze", summary="Manually trigger AI analysis")
 def trigger_ai_analysis(db: Session = Depends(get_db)):
     result = analyze_metrics(db)
+    status = result.get("status", "ok")
+    if status == "rate_limited":
+        return JSONResponse(status_code=429, content=result)
+    if status == "error":
+        return JSONResponse(status_code=503, content=result)
     return result
 
 
@@ -573,29 +673,42 @@ def get_top_processes(
     sort_by: str = Query(default="cpu", pattern="^(cpu|memory)$", description="Sort by 'cpu' or 'memory'"),
     limit: int = Query(default=10, ge=1, le=50, description="Max number of processes to return"),
 ):
-    procs = []
-    for p in psutil.process_iter(["pid", "name", "username", "cpu_percent", "memory_percent", "status", "create_time", "cmdline"]):
+    snapshots = []
+    for p in psutil.process_iter(["pid", "name", "username", "memory_percent", "status", "create_time", "cmdline"]):
         try:
-            info = p.info
-            cmdline = " ".join(info.get("cmdline") or [])
-            if len(cmdline) > 120:
-                cmdline = cmdline[:117] + "..."
-            created = ""
-            if info.get("create_time"):
-                created = datetime.fromtimestamp(info["create_time"], tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            p.cpu_percent(None)
+            snapshots.append(p)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
 
-            procs.append(
-                ProcessInfo(
-                    pid=info["pid"],
-                    name=info.get("name") or "unknown",
-                    username=info.get("username"),
-                    cpu_percent=round(info.get("cpu_percent") or 0.0, 2),
-                    memory_percent=round(info.get("memory_percent") or 0.0, 2),
-                    status=info.get("status") or "running",
-                    create_time=created or None,
-                    cmdline=cmdline or None,
+    if sort_by == "cpu" and snapshots:
+        time.sleep(0.05)
+
+    procs = []
+    for p in snapshots:
+        try:
+            with p.oneshot():
+                info = p.info
+                cpu_pct = p.cpu_percent(None)
+                cmdline = " ".join(info.get("cmdline") or [])
+                if len(cmdline) > 120:
+                    cmdline = cmdline[:117] + "..."
+                created = ""
+                if info.get("create_time"):
+                    created = datetime.fromtimestamp(info["create_time"], tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+                procs.append(
+                    ProcessInfo(
+                        pid=info["pid"],
+                        name=info.get("name") or "unknown",
+                        username=info.get("username"),
+                        cpu_percent=round(cpu_pct or 0.0, 2),
+                        memory_percent=round(info.get("memory_percent") or 0.0, 2),
+                        status=info.get("status") or "running",
+                        create_time=created or None,
+                        cmdline=cmdline or None,
+                    )
                 )
-            )
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue
 
@@ -644,7 +757,7 @@ def get_network_details():
     if_addrs = psutil.net_if_addrs()
 
     interfaces = []
-    for iface, io in io_counters.items():
+    for iface, io_stat in io_counters.items():
         addrs = []
         if iface in if_addrs:
             for snic in if_addrs[iface]:
@@ -654,14 +767,14 @@ def get_network_details():
         interfaces.append(
             NetworkInterfaceInfo(
                 interface=iface,
-                bytes_sent_mb=round(io.bytes_sent / (1024 ** 2), 2),
-                bytes_recv_mb=round(io.bytes_recv / (1024 ** 2), 2),
-                packets_sent=io.packets_sent,
-                packets_recv=io.packets_recv,
-                errin=io.errin,
-                errout=io.errout,
-                dropin=io.dropin,
-                dropout=io.dropout,
+                bytes_sent_mb=round(io_stat.bytes_sent / (1024 ** 2), 2),
+                bytes_recv_mb=round(io_stat.bytes_recv / (1024 ** 2), 2),
+                packets_sent=io_stat.packets_sent,
+                packets_recv=io_stat.packets_recv,
+                errin=io_stat.errin,
+                errout=io_stat.errout,
+                dropin=io_stat.dropin,
+                dropout=io_stat.dropout,
                 addresses=addrs,
             )
         )
