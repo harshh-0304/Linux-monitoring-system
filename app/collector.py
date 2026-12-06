@@ -1,7 +1,8 @@
-import os
-import time
-import logging
 from datetime import datetime, timezone
+import logging
+import os
+import threading
+import time
 
 import psutil
 from sqlalchemy.orm import Session
@@ -10,6 +11,7 @@ from .database import MetricSnapshot, SessionLocal
 
 logger = logging.getLogger(__name__)
 
+_net_lock = threading.Lock()
 _prev_net_bytes_sent: float = 0.0
 _prev_net_bytes_recv: float = 0.0
 _prev_net_time: float = 0.0
@@ -19,11 +21,11 @@ def collect_metrics() -> dict:
     global _prev_net_bytes_sent, _prev_net_bytes_recv, _prev_net_time
 
     cpu_percent = psutil.cpu_percent(interval=1)
-    cpu_count = psutil.cpu_count(logical=True)
+    cpu_count = psutil.cpu_count(logical=True) or 1
 
     try:
         load_avg = psutil.getloadavg()
-    except AttributeError:
+    except (AttributeError, OSError):
         load_avg = (None, None, None)
 
     ram = psutil.virtual_memory()
@@ -31,10 +33,15 @@ def collect_metrics() -> dict:
     ram_used_mb = ram.used / (1024 ** 2)
     ram_percent = ram.percent
 
-    swap = psutil.swap_memory()
-    swap_total_mb = swap.total / (1024 ** 2)
-    swap_used_mb = swap.used / (1024 ** 2)
-    swap_percent = swap.percent
+    try:
+        swap = psutil.swap_memory()
+        swap_total_mb = swap.total / (1024 ** 2)
+        swap_used_mb = swap.used / (1024 ** 2)
+        swap_percent = swap.percent
+    except (RuntimeError, NotImplementedError, OSError):
+        swap_total_mb = 0.0
+        swap_used_mb = 0.0
+        swap_percent = 0.0
 
     disk_path = os.getenv("DISK_MONITOR_PATH", "/").strip() or "/"
     try:
@@ -52,21 +59,26 @@ def collect_metrics() -> dict:
     net = psutil.net_io_counters()
     now = time.time()
 
-    if _prev_net_time > 0:
-        elapsed = now - _prev_net_time
-        if elapsed > 0:
-            net_bytes_sent_rate = max(0.0, (net.bytes_sent - _prev_net_bytes_sent) / elapsed)
-            net_bytes_recv_rate = max(0.0, (net.bytes_recv - _prev_net_bytes_recv) / elapsed)
-        else:
+    with _net_lock:
+        if net is None:
             net_bytes_sent_rate = 0.0
             net_bytes_recv_rate = 0.0
-    else:
-        net_bytes_sent_rate = 0.0
-        net_bytes_recv_rate = 0.0
+        else:
+            if _prev_net_time > 0:
+                elapsed = now - _prev_net_time
+                if elapsed > 0:
+                    net_bytes_sent_rate = max(0.0, (net.bytes_sent - _prev_net_bytes_sent) / elapsed)
+                    net_bytes_recv_rate = max(0.0, (net.bytes_recv - _prev_net_bytes_recv) / elapsed)
+                else:
+                    net_bytes_sent_rate = 0.0
+                    net_bytes_recv_rate = 0.0
+            else:
+                net_bytes_sent_rate = 0.0
+                net_bytes_recv_rate = 0.0
 
-    _prev_net_bytes_sent = net.bytes_sent
-    _prev_net_bytes_recv = net.bytes_recv
-    _prev_net_time = now
+            _prev_net_bytes_sent = net.bytes_sent
+            _prev_net_bytes_recv = net.bytes_recv
+            _prev_net_time = now
 
     return {
         "timestamp": datetime.now(timezone.utc),
@@ -97,14 +109,15 @@ def save_metrics(metrics: dict) -> MetricSnapshot:
         db.commit()
         db.refresh(snapshot)
         logger.info(
-            f"Saved metrics: CPU={metrics['cpu_percent']}% "
-            f"RAM={metrics['ram_percent']}% "
-            f"Disk={metrics['disk_percent']}%"
+            "Saved metrics: CPU=%s%% RAM=%s%% Disk=%s%%",
+            metrics["cpu_percent"],
+            metrics["ram_percent"],
+            metrics["disk_percent"],
         )
         return snapshot
     except Exception as e:
         db.rollback()
-        logger.error(f"Failed to save metrics: {e}")
+        logger.error("Failed to save metrics: %s", e)
         raise
     finally:
         db.close()

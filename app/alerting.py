@@ -1,6 +1,8 @@
-import os
-import logging
 from datetime import datetime, timezone
+import logging
+import os
+import threading
+from typing import Optional
 
 import httpx
 from sqlalchemy.orm import Session
@@ -13,6 +15,7 @@ TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL", "")
 DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "")
+
 
 def _safe_int_env(name: str, default: int, min_value: int = 0) -> int:
     try:
@@ -38,24 +41,35 @@ RAM_CRIT_THRESHOLD = _safe_float_env("RAM_CRIT_THRESHOLD", 95.0)
 DISK_WARN_THRESHOLD = _safe_float_env("DISK_WARN_THRESHOLD", 85.0)
 DISK_CRIT_THRESHOLD = _safe_float_env("DISK_CRIT_THRESHOLD", 95.0)
 
+_cooldown_lock = threading.Lock()
 _alert_cooldowns: dict[str, datetime] = {}
 
 
 def reset_cooldowns() -> None:
-    _alert_cooldowns.clear()
+    with _cooldown_lock:
+        _alert_cooldowns.clear()
+
+
+def _cooldown_remaining(alert_type: str) -> Optional[float]:
+    if ALERT_COOLDOWN_SECONDS <= 0:
+        return None
+    with _cooldown_lock:
+        last = _alert_cooldowns.get(alert_type)
+        if last is None:
+            return None
+        elapsed = (datetime.now(timezone.utc) - last).total_seconds()
+        if elapsed < ALERT_COOLDOWN_SECONDS:
+            return ALERT_COOLDOWN_SECONDS - elapsed
+        return None
 
 
 def _is_on_cooldown(alert_type: str) -> bool:
-    if ALERT_COOLDOWN_SECONDS <= 0:
-        return False
-    last = _alert_cooldowns.get(alert_type)
-    if last is None:
-        return False
-    return (datetime.now(timezone.utc) - last).total_seconds() < ALERT_COOLDOWN_SECONDS
+    return _cooldown_remaining(alert_type) is not None
 
 
 def _mark_sent(alert_type: str) -> None:
-    _alert_cooldowns[alert_type] = datetime.now(timezone.utc)
+    with _cooldown_lock:
+        _alert_cooldowns[alert_type] = datetime.now(timezone.utc)
 
 
 def _format_message(alert_type: str, severity: str, message: str, ai_analysis: str = "") -> str:
@@ -85,7 +99,7 @@ async def _send_slack_webhook(text: str) -> bool:
             resp = await client.post(SLACK_WEBHOOK_URL, json={"text": text})
             return resp.status_code == 200
     except Exception as e:
-        logger.error(f"Failed to send Slack webhook: {e}")
+        logger.error("Failed to send Slack webhook: %s", e)
         return False
 
 
@@ -107,7 +121,7 @@ async def _send_discord_webhook(alert_type: str, severity: str, message: str, ai
             resp = await client.post(DISCORD_WEBHOOK_URL, json={"embeds": [embed]})
             return resp.status_code in (200, 204)
     except Exception as e:
-        logger.error(f"Failed to send Discord webhook: {e}")
+        logger.error("Failed to send Discord webhook: %s", e)
         return False
 
 
@@ -121,11 +135,12 @@ async def send_telegram_alert(
     if not has_channels:
         logger.warning("No notification channels configured — recording alert in DB only")
 
-    if _is_on_cooldown(alert_type):
-        last = _alert_cooldowns[alert_type]
-        remaining = ALERT_COOLDOWN_SECONDS - (datetime.now(timezone.utc) - last).total_seconds()
+    remaining = _cooldown_remaining(alert_type)
+    if remaining is not None:
         logger.info(
-            f"Alert '{alert_type}' suppressed — cooldown active ({remaining:.0f}s remaining)"
+            "Alert '%s' suppressed — cooldown active (%.0fs remaining)",
+            alert_type,
+            remaining,
         )
         _save_alert(alert_type, severity, message, ai_analysis, "suppressed")
         return False
@@ -143,25 +158,25 @@ async def send_telegram_alert(
                 )
                 if response.status_code == 200:
                     delivery_status = "sent"
-                    logger.info(f"Telegram alert sent: {alert_type} [{severity}]")
+                    logger.info("Telegram alert sent: %s [%s]", alert_type, severity)
                 else:
-                    logger.error(f"Telegram API error {response.status_code}: {response.text}")
+                    logger.error("Telegram API error %s: %s", response.status_code, response.text)
         except httpx.TimeoutException:
             logger.error("Telegram request timed out")
         except Exception as e:
-            logger.error(f"Failed to send Telegram alert: {e}")
+            logger.error("Failed to send Telegram alert: %s", e)
 
     if SLACK_WEBHOOK_URL:
         slack_ok = await _send_slack_webhook(text)
         if slack_ok:
             delivery_status = "sent"
-            logger.info(f"Slack webhook sent: {alert_type}")
+            logger.info("Slack webhook sent: %s", alert_type)
 
     if DISCORD_WEBHOOK_URL:
         discord_ok = await _send_discord_webhook(alert_type, severity, message, ai_analysis)
         if discord_ok:
             delivery_status = "sent"
-            logger.info(f"Discord webhook sent: {alert_type}")
+            logger.info("Discord webhook sent: %s", alert_type)
 
     if delivery_status == "sent":
         _mark_sent(alert_type)
@@ -190,7 +205,7 @@ def _save_alert(
         db.commit()
     except Exception as e:
         db.rollback()
-        logger.error(f"Failed to save alert to DB: {e}")
+        logger.error("Failed to save alert to DB: %s", e)
     finally:
         db.close()
 
