@@ -1,29 +1,35 @@
-import math
-import os
+from datetime import datetime, timezone
 import logging
-from datetime import datetime, timedelta
+import os
+import threading
+from typing import Optional
 
 import google.generativeai as genai
-from sqlalchemy.orm import Session
 from sqlalchemy import desc
+from sqlalchemy.orm import Session
 
+from .alerting import _safe_int_env
 from .database import MetricSnapshot, SessionLocal
 
 logger = logging.getLogger(__name__)
 
-GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "")
+GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "").strip()
+ANALYSIS_WINDOW = _safe_int_env("AI_ANALYSIS_WINDOW", 10, min_value=1)
+AI_MODEL = os.getenv("AI_MODEL", "gemini-2.0-flash").strip() or "gemini-2.0-flash"
 
-def _parse_analysis_window(default: int = 10) -> int:
-    try:
-        value = int(os.getenv("AI_ANALYSIS_WINDOW", str(default)))
-        return value if value >= 1 else default
-    except (TypeError, ValueError):
-        return default
+_cache_lock = threading.Lock()
+_latest_ai_analysis: Optional[dict] = None
 
 
-ANALYSIS_WINDOW = _parse_analysis_window()
+def get_latest_ai_analysis() -> Optional[dict]:
+    with _cache_lock:
+        return dict(_latest_ai_analysis) if _latest_ai_analysis is not None else None
 
-AI_MODEL = os.getenv("AI_MODEL", "gemini-2.0-flash")
+
+def _store_latest_ai_analysis(result: dict) -> None:
+    global _latest_ai_analysis
+    with _cache_lock:
+        _latest_ai_analysis = dict(result)
 
 
 def _fetch_recent_snapshots(db: Session, n: int) -> list[MetricSnapshot]:
@@ -53,7 +59,7 @@ def _build_prompt(snapshots: list[MetricSnapshot]) -> str:
     table = "\n".join(rows)
     latest = snapshots[0]
 
-    prompt = f"""You are an expert Linux system administrator analyzing server metrics.
+    return f"""You are an expert Linux system administrator analyzing server metrics.
 
 Here are the last {len(snapshots)} metric readings (most recent last):
 
@@ -81,24 +87,27 @@ Rules:
 - Flag CRITICAL only if immediate action is likely needed
 - Be specific and actionable in your recommendations
 """
-    return prompt
 
 
-def analyze_metrics(db: Session | None = None) -> dict:
-    default = {
+def _unavailable_result(summary: str, status: str = "unavailable") -> dict:
+    return {
         "anomaly_detected": False,
         "severity": "none",
         "risk_level": "low",
-        "confidence_score": 95,
-        "summary": "AI analysis unavailable",
+        "confidence_score": 0,
+        "summary": summary,
         "analysis": "",
         "recommended_action": "",
         "raw_response": "",
+        "status": status,
+        "analyzed_at": datetime.now(timezone.utc).isoformat(),
     }
 
+
+def analyze_metrics(db: Session | None = None) -> dict:
     if not GOOGLE_API_KEY:
         logger.warning("GOOGLE_API_KEY not set — skipping AI analysis")
-        return default
+        return _unavailable_result("GOOGLE_API_KEY not configured", status="unavailable")
 
     close_db = False
     if db is None:
@@ -109,39 +118,43 @@ def analyze_metrics(db: Session | None = None) -> dict:
         snapshots = _fetch_recent_snapshots(db, ANALYSIS_WINDOW)
         if len(snapshots) < 3:
             logger.info("Not enough snapshots for AI analysis yet (need >= 3)")
-            return default
+            return _unavailable_result("Insufficient metric snapshots (need >= 3)", status="unavailable")
 
         prompt = _build_prompt(snapshots)
-
         genai.configure(api_key=GOOGLE_API_KEY)
-
         model = genai.GenerativeModel(AI_MODEL)
         response = model.generate_content(prompt)
 
         raw = getattr(response, "text", None) or ""
         if not raw.strip():
             logger.warning("Gemini returned an empty response body")
-            return default
+            return _unavailable_result("Empty AI response received", status="error")
+
         result = _parse_ai_response(raw)
         result["raw_response"] = raw
+        result["status"] = "ok"
+        result["analyzed_at"] = datetime.now(timezone.utc).isoformat()
+        _store_latest_ai_analysis(result)
         return result
 
     except Exception as e:
         err = str(e).lower()
-        logger.error(f"AI analysis error (raw): {e}")
         if "api_key" in err or "permission" in err or "403" in err:
             logger.error("Invalid Google API key or permission denied")
-        elif "quota" in err or "429" in err or "rate" in err:
+            return _unavailable_result("AI authentication error", status="error")
+        if "quota" in err or "429" in err or "rate" in err:
             logger.warning("Google AI rate limit hit — skipping this analysis cycle")
-        else:
-            logger.error(f"AI analysis failed: {e}")
-        return default
+            return _unavailable_result("AI rate limit exceeded", status="rate_limited")
+        logger.error("AI analysis failed: %s", e)
+        return _unavailable_result("AI analysis request failed", status="error")
     finally:
         if close_db:
             db.close()
 
 
 def _parse_ai_response(text: str) -> dict:
+    import math
+
     result = {
         "anomaly_detected": False,
         "severity": "none",
