@@ -10,11 +10,29 @@ import {
   Cpu,
   MemoryStick,
   HardDrive,
-  Activity,
   Gauge,
 } from "lucide-react";
 import { formatBytesPerSec, timeAgo, formatNumber } from "@/lib/utils";
 import { METRIC_CONFIG } from "@/lib/constants";
+
+function computeTrend(
+  current: number | undefined,
+  average: number | undefined
+): { value: number; positive: boolean } | undefined {
+  if (
+    average === undefined ||
+    !Number.isFinite(average) ||
+    average <= 0 ||
+    current === undefined ||
+    !Number.isFinite(current)
+  ) {
+    return undefined;
+  }
+  return {
+    value: ((current - average) / average) * 100,
+    positive: current < average,
+  };
+}
 
 export function SystemOverviewCards() {
   const {
@@ -44,7 +62,6 @@ export function SystemOverviewCards() {
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-      {/* CPU */}
       <StatCard
         title="CPU Usage"
         value={live ? `${live.cpu_percent.toFixed(1)}%` : "—"}
@@ -56,19 +73,9 @@ export function SystemOverviewCards() {
         icon={Cpu}
         loading={liveLoading}
         color="text-blue-400"
-        trend={
-          stats
-            ? {
-                value: live
-                  ? ((live.cpu_percent - stats.avg_cpu_percent) / stats.avg_cpu_percent) * 100
-                  : 0,
-                positive: live ? live.cpu_percent < stats.avg_cpu_percent : true,
-              }
-            : undefined
-        }
+        trend={computeTrend(live?.cpu_percent, stats?.avg_cpu_percent)}
       />
 
-      {/* RAM */}
       <StatCard
         title="RAM Usage"
         value={live ? `${live.ram_percent.toFixed(1)}%` : "—"}
@@ -80,19 +87,9 @@ export function SystemOverviewCards() {
         icon={MemoryStick}
         loading={liveLoading}
         color="text-purple-400"
-        trend={
-          stats
-            ? {
-                value: live
-                  ? ((live.ram_percent - stats.avg_ram_percent) / stats.avg_ram_percent) * 100
-                  : 0,
-                positive: live ? live.ram_percent < stats.avg_ram_percent : true,
-              }
-            : undefined
-        }
+        trend={computeTrend(live?.ram_percent, stats?.avg_ram_percent)}
       />
 
-      {/* Disk */}
       <StatCard
         title="Disk Usage"
         value={live ? `${live.disk_percent.toFixed(1)}%` : "—"}
@@ -104,19 +101,9 @@ export function SystemOverviewCards() {
         icon={HardDrive}
         loading={liveLoading}
         color="text-emerald-400"
-        trend={
-          stats
-            ? {
-                value: live
-                  ? ((live.disk_percent - stats.avg_disk_percent) / stats.avg_disk_percent) * 100
-                  : 0,
-                positive: live ? live.disk_percent < stats.avg_disk_percent : true,
-              }
-            : undefined
-        }
+        trend={computeTrend(live?.disk_percent, stats?.avg_disk_percent)}
       />
 
-      {/* Stats summary */}
       <StatCard
         title="24h Peak / Avg"
         value={stats ? `${stats.max_cpu_percent.toFixed(1)}% / ${stats.avg_cpu_percent.toFixed(1)}%` : "—"}
@@ -126,7 +113,6 @@ export function SystemOverviewCards() {
         color="text-cyan-400"
       />
 
-      {/* Metric gauges row */}
       <GlassCard className="col-span-full p-5">
         {liveLoading ? (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -186,7 +172,6 @@ export function SystemOverviewCards() {
         )}
       </GlassCard>
 
-      {/* Network and Load details */}
       {live && (
         <GlassCard className="col-span-full p-5">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">

@@ -14,7 +14,6 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { ChartSkeleton } from "@/components/ui/Skeleton";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { cn } from "@/lib/utils";
 import type { MetricSnapshot } from "@/types/metrics";
 
 interface MetricChartProps {
@@ -69,25 +68,32 @@ export function MetricChart({
 }: MetricChartProps) {
   const chartData = useMemo(() => {
     if (!data || data.length === 0) return [];
-    
-    // Data decimation: max 100 points
-    const MAX_POINTS = 100;
-    const step = Math.max(1, Math.ceil(data.length / MAX_POINTS));
-    
-    return data
-      .filter((_, i) => i % step === 0)
-      .map((d) => ({
-        time: new Date(d.timestamp).toLocaleTimeString("en-US", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-        value: d[dataKey] as number,
-      }))
-      .reverse();
+
+    const chronological = [...data].sort(
+      (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)
+    );
+
+    const maxPoints = 100;
+    const step = Math.max(1, Math.ceil(chronological.length / maxPoints));
+
+    return chronological
+      .filter(
+        (_, i) => i === 0 || i === chronological.length - 1 || i % step === 0
+      )
+      .map((d) => {
+        const raw = Number(d[dataKey]);
+        return {
+          time: new Date(d.timestamp).toLocaleTimeString("en-US", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          value: Number.isFinite(raw) ? raw : 0,
+        };
+      });
   }, [data, dataKey]);
 
   if (isLoading) {
-    return <ChartSkeleton height={`h-[${height}px]`} />;
+    return <ChartSkeleton pixelHeight={height} />;
   }
 
   if (isError) {
@@ -115,8 +121,10 @@ export function MetricChart({
   }
 
   const values = chartData.map((d) => d.value);
-  const minVal = Math.floor(Math.min(...values) * 0.95);
-  const maxVal = Math.ceil(Math.max(...values) * 1.05);
+  const rawMin = Math.floor(Math.min(...values) * 0.95);
+  const rawMax = Math.ceil(Math.max(...values) * 1.05);
+  const minVal = rawMin;
+  const maxVal = rawMax <= rawMin ? rawMin + 1 : rawMax;
 
   return (
     <GlassCard className="p-5">

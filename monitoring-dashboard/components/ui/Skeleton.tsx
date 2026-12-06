@@ -1,14 +1,17 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 
 interface SkeletonProps {
   className?: string;
+  style?: CSSProperties;
 }
 
-export function Skeleton({ className }: SkeletonProps) {
+export function Skeleton({ className, style }: SkeletonProps) {
   return (
     <div
+      style={style}
       className={cn(
         "animate-pulse rounded-md bg-white/[0.06]",
         className
@@ -17,7 +20,6 @@ export function Skeleton({ className }: SkeletonProps) {
   );
 }
 
-// ── Card skeleton (used for loading states) ──
 export function CardSkeleton() {
   return (
     <div className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-6 space-y-4">
@@ -28,12 +30,20 @@ export function CardSkeleton() {
   );
 }
 
-// ── Chart skeleton ──
-export function ChartSkeleton({ height = "h-64" }: { height?: string }) {
+export function ChartSkeleton({
+  height = "h-64",
+  pixelHeight,
+}: {
+  height?: string;
+  pixelHeight?: number;
+}) {
   return (
     <div className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-6 space-y-4">
       <Skeleton className="h-4 w-32" />
-      <Skeleton className={cn("w-full", height)} />
+      <Skeleton
+        className={cn("w-full", pixelHeight === undefined ? height : undefined)}
+        style={pixelHeight !== undefined ? { height: `${pixelHeight}px` } : undefined}
+      />
       <div className="flex gap-4">
         <Skeleton className="h-3 w-16" />
         <Skeleton className="h-3 w-16" />
@@ -43,7 +53,6 @@ export function ChartSkeleton({ height = "h-64" }: { height?: string }) {
   );
 }
 
-// ── Table skeleton ──
 export function TableSkeleton({ rows = 5 }: { rows?: number }) {
   return (
     <div className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-6 space-y-3">

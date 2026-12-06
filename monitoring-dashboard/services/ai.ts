@@ -2,7 +2,16 @@ import apiClient, { apiCall } from "./api";
 import type { AIAnalysis } from "@/types/ai";
 import { mockAIAnalysis } from "@/lib/mock-data";
 
-// ── POST /ai/analyze — Trigger AI analysis ──
+export async function getLatestAIAnalysis(): Promise<AIAnalysis> {
+  return apiCall(
+    async () => {
+      const { data } = await apiClient.get<AIAnalysis>("/ai/latest");
+      return data;
+    },
+    mockAIAnalysis
+  );
+}
+
 export async function triggerAIAnalysis(): Promise<AIAnalysis> {
   return apiCall(
     async () => {

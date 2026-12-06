@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { MetricChart } from "@/components/metrics/MetricChart";
 import { TimeRangeSelector } from "@/components/metrics/TimeRangeSelector";
@@ -8,8 +8,8 @@ import { useMetricsHistory, useMetricsStats } from "@/hooks/useMetrics";
 import { StatCard } from "@/components/ui/StatCard";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { Cpu, MemoryStick, HardDrive, Activity, Gauge } from "lucide-react";
-import { formatBytesPerSec, formatNumber } from "@/lib/utils";
+import { Cpu, MemoryStick, HardDrive, Activity } from "lucide-react";
+import { formatNumber } from "@/lib/utils";
 
 export default function MetricsPage() {
   const [timeRange, setTimeRange] = useState(1);
@@ -22,10 +22,16 @@ export default function MetricsPage() {
 
   const { data: stats } = useMetricsStats({ hours: timeRange });
 
+  const latestSnapshot = useMemo(() => {
+    if (!history || history.length === 0) return undefined;
+    return history.reduce((newest, curr) =>
+      Date.parse(curr.timestamp) > Date.parse(newest.timestamp) ? curr : newest
+    );
+  }, [history]);
+
   return (
     <AppShell title="Metrics">
       <div className="space-y-6">
-        {/* Controls */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <TimeRangeSelector value={timeRange} onChange={setTimeRange} />
           <div className="flex items-center gap-2">
@@ -43,7 +49,6 @@ export default function MetricsPage() {
           </div>
         </div>
 
-        {/* Stats row */}
         {stats && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard
@@ -76,7 +81,6 @@ export default function MetricsPage() {
           </div>
         )}
 
-        {/* Charts */}
         {isError ? (
           <ErrorState
             title="Failed to load metric history"
@@ -116,7 +120,7 @@ export default function MetricsPage() {
               yAxisLabel="Disk %"
             />
             <MetricChart
-              title="Network I/O"
+              title="Network Outbound"
               data={history}
               isLoading={isLoading}
               isError={false}
@@ -129,8 +133,7 @@ export default function MetricsPage() {
           </div>
         )}
 
-        {/* Load average chart */}
-        {history && history.length > 0 && (
+        {latestSnapshot && (
           <GlassCard className="p-5">
             <h3 className="text-sm font-semibold text-gray-200 mb-4">
               Load Average
@@ -139,19 +142,19 @@ export default function MetricsPage() {
               <div className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.06]">
                 <p className="text-xs text-gray-500 mb-1">1 Minute</p>
                 <p className="text-2xl font-bold text-blue-400">
-                  {history[history.length - 1]?.load_avg_1?.toFixed(2) ?? "N/A"}
+                  {latestSnapshot.load_avg_1?.toFixed(2) ?? "N/A"}
                 </p>
               </div>
               <div className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.06]">
                 <p className="text-xs text-gray-500 mb-1">5 Minutes</p>
                 <p className="text-2xl font-bold text-purple-400">
-                  {history[history.length - 1]?.load_avg_5?.toFixed(2) ?? "N/A"}
+                  {latestSnapshot.load_avg_5?.toFixed(2) ?? "N/A"}
                 </p>
               </div>
               <div className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.06]">
                 <p className="text-xs text-gray-500 mb-1">15 Minutes</p>
                 <p className="text-2xl font-bold text-emerald-400">
-                  {history[history.length - 1]?.load_avg_15?.toFixed(2) ?? "N/A"}
+                  {latestSnapshot.load_avg_15?.toFixed(2) ?? "N/A"}
                 </p>
               </div>
             </div>

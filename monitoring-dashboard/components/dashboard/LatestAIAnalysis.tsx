@@ -35,9 +35,7 @@ export function LatestAIAnalysis() {
       : "bg-emerald-500/10 border-emerald-500/20";
 
   const Icon =
-    analysis?.severity === "critical"
-      ? AlertTriangle
-      : analysis?.severity === "warning"
+    analysis?.severity === "critical" || analysis?.severity === "warning"
       ? AlertTriangle
       : ShieldCheck;
 
@@ -54,7 +52,7 @@ export function LatestAIAnalysis() {
             variant="ghost"
             size="sm"
             icon={<RefreshCw className={cn("h-3.5 w-3.5", triggerMutation.isPending && "animate-spin")} />}
-            onClick={() => triggerMutation.mutateAsync()}
+            onClick={() => triggerMutation.mutate()}
             disabled={triggerMutation.isPending}
           >
             Analyze Now
@@ -67,6 +65,14 @@ export function LatestAIAnalysis() {
         </div>
       </div>
 
+      {triggerMutation.isError && (
+        <p className="mb-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          {triggerMutation.error instanceof Error
+            ? triggerMutation.error.message
+            : "Failed to run AI analysis"}
+        </p>
+      )}
+
       {isLoading ? (
         <div className="space-y-3">
           <CardSkeleton />
@@ -75,7 +81,7 @@ export function LatestAIAnalysis() {
       ) : isError ? (
         <ErrorState
           title="AI analysis unavailable"
-          message="Could not reach Gemini API. Check your API key."
+          message="Could not reach AI analysis endpoint. Check your backend configuration."
           onRetry={() => refetch()}
         />
       ) : analysis ? (
@@ -93,7 +99,9 @@ export function LatestAIAnalysis() {
                       : "success"
                   }
                 >
-                  {analysis.severity.toUpperCase()}
+                  {analysis.status === "pending"
+                    ? "PENDING"
+                    : analysis.severity.toUpperCase()}
                 </Badge>
                 {analysis.anomaly_detected && (
                   <span className="text-xs text-amber-400">Anomaly Detected</span>
