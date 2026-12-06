@@ -1,10 +1,8 @@
-import type { MetricSnapshot } from "@/types/metrics";
-import type { Alert } from "@/types/alerts";
 import type { AIAnalysis } from "@/types/ai";
-import type { StatsResponse } from "@/types/metrics";
+import type { Alert } from "@/types/alerts";
 import type { HealthCheck, ReadinessCheck } from "@/types/api";
+import type { MetricSnapshot, StatsResponse } from "@/types/metrics";
 
-// ── Generate a realistic random metric snapshot ──
 function randomMetric(overrides?: Partial<MetricSnapshot>): MetricSnapshot {
   const now = new Date();
   const cpu = 20 + Math.random() * 60;
@@ -31,13 +29,12 @@ function randomMetric(overrides?: Partial<MetricSnapshot>): MetricSnapshot {
   };
 }
 
-// ── Generate historical metric snapshots ──
 function generateMetricHistory(hours: number, limit: number): MetricSnapshot[] {
   const snapshots: MetricSnapshot[] = [];
   const now = Date.now();
   const intervalMs = (hours * 3600 * 1000) / limit;
 
-  for (let i = limit - 1; i >= 0; i--) {
+  for (let i = 0; i < limit; i++) {
     const ts = new Date(now - i * intervalMs);
     snapshots.push(
       randomMetric({
@@ -52,43 +49,47 @@ function generateMetricHistory(hours: number, limit: number): MetricSnapshot[] {
   return snapshots;
 }
 
-// ── Mock live metrics ──
 export function mockLiveMetrics(): Omit<MetricSnapshot, "id"> {
-  const m = randomMetric();
-  const { id, ...rest } = m;
+  const { id: _id, ...rest } = randomMetric();
+  void _id;
   return rest;
 }
 
-// ── Mock metric history ──
 export function mockMetricHistory(hours = 1, limit = 100): MetricSnapshot[] {
   return generateMetricHistory(hours, limit);
 }
 
-// ── Mock stats ──
 export function mockStats(hours = 24): StatsResponse {
   const history = generateMetricHistory(hours, Math.min(hours * 60, 1440));
   const cpuVals = history.map((m) => m.cpu_percent);
   const ramVals = history.map((m) => m.ram_percent);
   const diskVals = history.map((m) => m.disk_percent);
+  const totalNetSentMb = history.reduce((sum, m) => sum + (m.net_bytes_sent * 60) / (1024 ** 2), 0);
+  const totalNetRecvMb = history.reduce((sum, m) => sum + (m.net_bytes_recv * 60) / (1024 ** 2), 0);
 
   return {
     avg_cpu_percent: parseFloat(
       (cpuVals.reduce((a, b) => a + b, 0) / cpuVals.length).toFixed(2)
     ),
+    min_cpu_percent: parseFloat(Math.min(...cpuVals).toFixed(2)),
     max_cpu_percent: parseFloat(Math.max(...cpuVals).toFixed(2)),
     avg_ram_percent: parseFloat(
       (ramVals.reduce((a, b) => a + b, 0) / ramVals.length).toFixed(2)
     ),
+    min_ram_percent: parseFloat(Math.min(...ramVals).toFixed(2)),
     max_ram_percent: parseFloat(Math.max(...ramVals).toFixed(2)),
     avg_disk_percent: parseFloat(
       (diskVals.reduce((a, b) => a + b, 0) / diskVals.length).toFixed(2)
     ),
+    min_disk_percent: parseFloat(Math.min(...diskVals).toFixed(2)),
+    max_disk_percent: parseFloat(Math.max(...diskVals).toFixed(2)),
+    total_net_sent_mb: parseFloat(totalNetSentMb.toFixed(2)),
+    total_net_recv_mb: parseFloat(totalNetRecvMb.toFixed(2)),
     snapshot_count: history.length,
     period_hours: hours,
   };
 }
 
-// ── Mock alerts ──
 const mockAlertData: Alert[] = [
   {
     id: 1,
@@ -98,6 +99,8 @@ const mockAlertData: Alert[] = [
     message: "CPU usage is at 85.2% (threshold: 80%)",
     ai_analysis: null,
     telegram_sent: "sent",
+    is_resolved: false,
+    resolved_at: null,
   },
   {
     id: 2,
@@ -108,6 +111,8 @@ const mockAlertData: Alert[] = [
     ai_analysis:
       "Observed CPU increasing from 45% to 82% over 10 minutes. RAM stable at 60%. This pattern is consistent with a process accumulating work or a memory leak beginning to impact CPU.",
     telegram_sent: "sent",
+    is_resolved: false,
+    resolved_at: null,
   },
   {
     id: 3,
@@ -117,6 +122,8 @@ const mockAlertData: Alert[] = [
     message: "Disk usage is at 96.1% (190.2 GB / 198.0 GB)",
     ai_analysis: null,
     telegram_sent: "sent",
+    is_resolved: true,
+    resolved_at: new Date(Date.now() - 20 * 60000).toISOString(),
   },
   {
     id: 4,
@@ -126,6 +133,8 @@ const mockAlertData: Alert[] = [
     message: "RAM usage is at 88.4% (28288 MB used)",
     ai_analysis: null,
     telegram_sent: "suppressed",
+    is_resolved: false,
+    resolved_at: null,
   },
   {
     id: 5,
@@ -135,16 +144,18 @@ const mockAlertData: Alert[] = [
     message: "CPU usage is at 97.3% (threshold: 95%)",
     ai_analysis: null,
     telegram_sent: "sent",
+    is_resolved: true,
+    resolved_at: new Date(Date.now() - 180 * 60000).toISOString(),
   },
 ];
 
-export function mockAlerts(hours = 24, severity?: string): Alert[] {
+export function mockAlerts(_hours = 24, severity?: string): Alert[] {
+  void _hours;
   return severity
     ? mockAlertData.filter((a) => a.severity === severity)
     : mockAlertData;
 }
 
-// ── Mock AI analysis ──
 export function mockAIAnalysis(): AIAnalysis {
   const anomaly = Math.random() > 0.6;
   return {
@@ -160,10 +171,11 @@ export function mockAIAnalysis(): AIAnalysis {
       ? "Run `top` or `htop` to identify the top CPU-consuming process. Check system logs with `journalctl -xe` for recent cron jobs or scheduled tasks."
       : "No action required. System is operating within normal parameters.",
     raw_response: "",
+    status: "ok",
+    analyzed_at: new Date().toISOString(),
   };
 }
 
-// ── Mock health check ──
 export function mockHealthCheck(): HealthCheck {
   return {
     status: "ok",
@@ -171,7 +183,6 @@ export function mockHealthCheck(): HealthCheck {
   };
 }
 
-// ── Mock readiness ──
 export function mockReadiness(): ReadinessCheck {
   return {
     status: "ready",
@@ -180,7 +191,6 @@ export function mockReadiness(): ReadinessCheck {
   };
 }
 
-// ── Mock collection result ──
 export function mockCollectionResult() {
   const cpu = parseFloat((20 + Math.random() * 60).toFixed(2));
   const ram = parseFloat((40 + Math.random() * 40).toFixed(2));

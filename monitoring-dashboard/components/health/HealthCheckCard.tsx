@@ -84,7 +84,7 @@ interface HealthCheckCardProps {
     | {
         status: string;
         scheduler_running?: boolean;
-        last_metric_age_seconds?: number;
+        last_metric_age_seconds?: number | null;
         issues?: string[];
       }
     | undefined;
@@ -126,9 +126,8 @@ export function HealthCheckCard({
 
   const isApiHealthy = healthCheck?.status === "ok";
   const isSchedulerHealthy = readiness?.scheduler_running ?? false;
-  const isMetricFresh =
-    readiness?.last_metric_age_seconds !== undefined &&
-    readiness.last_metric_age_seconds < 180;
+  const metricAge = readiness?.last_metric_age_seconds;
+  const isMetricFresh = typeof metricAge === "number" && metricAge < 180;
   const isReady = readiness?.status === "ready";
 
   return (
@@ -167,22 +166,14 @@ export function HealthCheckCard({
         <HealthItem
           label="Scheduler"
           status={isSchedulerHealthy ? "healthy" : "unhealthy"}
-          value={
-            isSchedulerHealthy
-              ? "Running"
-              : "Not running"
-          }
+          value={isSchedulerHealthy ? "Running" : "Not running"}
           icon={<Timer className="h-4 w-4" />}
         />
 
         <HealthItem
           label="Metrics Collection"
           status={isMetricFresh ? "healthy" : "unhealthy"}
-          value={
-            readiness?.last_metric_age_seconds !== undefined
-              ? `${readiness.last_metric_age_seconds.toFixed(1)}s ago`
-              : "No data"
-          }
+          value={typeof metricAge === "number" ? `${metricAge.toFixed(1)}s ago` : "No data"}
           icon={<Cpu className="h-4 w-4" />}
         />
 
