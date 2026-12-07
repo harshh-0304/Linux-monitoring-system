@@ -24,17 +24,32 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
-function extractApiErrorMessage(raw: unknown): string {
+export function extractApiErrorMessage(raw: unknown): string {
   if (typeof raw === "string" && raw.trim()) {
     return raw.trim();
   }
-  if (raw && typeof raw === "object" && "detail" in raw) {
-    const detail = (raw as ApiError).detail;
-    if (typeof detail === "string" && detail.trim()) {
-      return detail;
+  if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    if ("detail" in obj) {
+      const detail = (raw as ApiError).detail;
+      if (typeof detail === "string" && detail.trim()) {
+        return detail;
+      }
+      if (Array.isArray(detail) && detail[0]?.msg) {
+        return detail[0].msg;
+      }
     }
-    if (Array.isArray(detail) && detail[0]?.msg) {
-      return detail[0].msg;
+    if (typeof obj.message === "string" && obj.message.trim()) {
+      return obj.message.trim();
+    }
+    if (typeof obj.summary === "string" && obj.summary.trim()) {
+      return obj.summary.trim();
+    }
+    if (Array.isArray(obj.issues) && obj.issues.length > 0) {
+      const joined = obj.issues
+        .filter((i): i is string => typeof i === "string" && i.trim().length > 0)
+        .join("; ");
+      if (joined) return joined;
     }
   }
   return "An unexpected error occurred";
