@@ -9,12 +9,20 @@ DB_PATH = os.getenv("DATABASE_URL") or "sqlite:///./metrics.db"
 connect_args = {}
 engine_kwargs = {"pool_pre_ping": True}
 
+def _safe_pool_int(name: str, default: int, min_value: int) -> int:
+    try:
+        val = int(os.getenv(name, str(default)))
+        return val if val >= min_value else default
+    except (TypeError, ValueError):
+        return default
+
+
 if DB_PATH.startswith("sqlite"):
     connect_args = {"check_same_thread": False, "timeout": 30}
     engine_kwargs["connect_args"] = connect_args
 else:
-    engine_kwargs["pool_size"] = max(1, int(os.getenv("DB_POOL_SIZE", "10")))
-    engine_kwargs["max_overflow"] = max(0, int(os.getenv("DB_MAX_OVERFLOW", "20")))
+    engine_kwargs["pool_size"] = _safe_pool_int("DB_POOL_SIZE", 10, 1)
+    engine_kwargs["max_overflow"] = _safe_pool_int("DB_MAX_OVERFLOW", 20, 0)
 
 engine = create_engine(DB_PATH, **engine_kwargs)
 

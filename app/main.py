@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 import psutil
 from pydantic import BaseModel
 from sqlalchemy import case, desc, func
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .ai_analyzer import analyze_metrics, get_latest_ai_analysis
@@ -248,15 +249,18 @@ def readyz(db: Session = Depends(get_db)):
     if not is_scheduler_healthy():
         issues.append("scheduler is not running")
 
-    recent = db.query(MetricSnapshot).order_by(desc(MetricSnapshot.timestamp)).first()
-    if recent:
-        ts = _normalize_utc(recent.timestamp)
-        age_seconds = (datetime.now(timezone.utc) - ts).total_seconds()
-        if age_seconds > collect_interval * 3:
-            issues.append(
-                f"last metric is {age_seconds:.0f}s old "
-                f"(expected < {collect_interval * 3}s)"
-            )
+    try:
+        recent = db.query(MetricSnapshot).order_by(desc(MetricSnapshot.timestamp)).first()
+        if recent:
+            ts = _normalize_utc(recent.timestamp)
+            age_seconds = (datetime.now(timezone.utc) - ts).total_seconds()
+            if age_seconds > collect_interval * 3:
+                issues.append(
+                    f"last metric is {age_seconds:.0f}s old "
+                    f"(expected < {collect_interval * 3}s)"
+                )
+    except SQLAlchemyError:
+        issues.append("database unreachable")
 
     if issues:
         return JSONResponse(status_code=503, content={"status": "not ready", "issues": issues})
