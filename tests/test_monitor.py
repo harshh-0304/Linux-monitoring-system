@@ -1,11 +1,14 @@
+from datetime import datetime, timezone
+
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.ai_analyzer import _parse_ai_response
-from app.alerting import check_thresholds
+from app.alerting import _safe_float_env, _try_claim_cooldown, check_thresholds, reset_cooldowns
 from app.collector import collect_metrics
 from app.database import _safe_pool_int, get_db
-from app.main import _escape_csv_cell, app
+from app.main import AlertResponse, MetricResponse, _escape_csv_cell, app
+from app.scheduler import is_scheduler_healthy, start_scheduler, stop_scheduler
 
 
 def test_check_thresholds_boundaries():
@@ -116,3 +119,74 @@ def test_check_thresholds_warning_boundaries():
     )
     types = {a["alert_type"] for a in alerts}
     assert types == {"cpu_high", "ram_high", "disk_high"}
+
+
+def test_response_models_normalize_naive_utc_timestamps():
+    naive = datetime(2026, 12, 15, 10, 0, 0)
+    metric = MetricResponse(
+        id=1,
+        timestamp=naive,
+        cpu_percent=10.0,
+        cpu_count=4,
+        ram_total_mb=8192.0,
+        ram_used_mb=2048.0,
+        ram_percent=25.0,
+        disk_total_gb=100.0,
+        disk_used_gb=20.0,
+        disk_percent=20.0,
+        net_bytes_sent=0.0,
+        net_bytes_recv=0.0,
+        load_avg_1=0.2,
+        load_avg_5=0.1,
+        load_avg_15=0.1,
+    )
+    assert metric.timestamp.tzinfo == timezone.utc
+
+    alert = AlertResponse(
+        id=2,
+        timestamp=naive,
+        alert_type="cpu_high",
+        severity="warning",
+        message="High CPU",
+        ai_analysis=None,
+        telegram_sent="pending",
+        is_resolved=True,
+        resolved_at=naive,
+    )
+    assert alert.timestamp.tzinfo == timezone.utc
+    assert alert.resolved_at is not None and alert.resolved_at.tzinfo == timezone.utc
+
+
+def test_scheduler_can_restart_after_stop():
+    start_scheduler()
+    assert is_scheduler_healthy() is True
+    stop_scheduler()
+    assert is_scheduler_healthy() is False
+    start_scheduler()
+    assert is_scheduler_healthy() is True
+    stop_scheduler()
+
+
+def test_multiline_ai_parse_and_safe_alert_helpers(monkeypatch):
+    raw = """
+    ANOMALY_DETECTED: YES
+    SEVERITY: critical
+    SUMMARY: Memory leak suspected
+    ANALYSIS: Worker RSS grew steadily.
+    Swap pressure started rising afterwards.
+    RECOMMENDED_ACTION: 1. Inspect top processes
+    2. Restart leaked worker
+    """
+    parsed = _parse_ai_response(raw)
+    assert "Swap pressure started rising afterwards." in parsed["analysis"]
+    assert "2. Restart leaked worker" in parsed["recommended_action"]
+
+    monkeypatch.setenv("CPU_WARN_THRESHOLD", "NaN")
+    assert _safe_float_env("CPU_WARN_THRESHOLD", 80.0) == 80.0
+
+    reset_cooldowns()
+    rem1, _ = _try_claim_cooldown("cpu_high")
+    rem2, _ = _try_claim_cooldown("cpu_high")
+    assert rem1 is None
+    assert rem2 is not None and rem2 > 0
+    reset_cooldowns()

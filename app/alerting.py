@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import logging
+import math
 import os
 import threading
 from typing import Optional
@@ -25,9 +26,17 @@ def _safe_int_env(name: str, default: int, min_value: int = 0) -> int:
         return default
 
 
-def _safe_float_env(name: str, default: float) -> float:
+def _safe_float_env(
+    name: str,
+    default: float,
+    min_value: float = 0.0,
+    max_value: float = 100.0,
+) -> float:
     try:
-        return float(os.getenv(name, str(default)))
+        val = float(os.getenv(name, str(default)))
+        if math.isfinite(val) and min_value <= val <= max_value:
+            return val
+        return default
     except (TypeError, ValueError):
         return default
 
@@ -50,21 +59,34 @@ def reset_cooldowns() -> None:
         _alert_cooldowns.clear()
 
 
-def _cooldown_remaining(alert_type: str) -> Optional[float]:
-    if ALERT_COOLDOWN_SECONDS <= 0:
-        return None
+def _try_claim_cooldown(alert_type: str) -> tuple[Optional[float], Optional[datetime]]:
+    now = datetime.now(timezone.utc)
     with _cooldown_lock:
         last = _alert_cooldowns.get(alert_type)
-        if last is None:
-            return None
-        elapsed = (datetime.now(timezone.utc) - last).total_seconds()
-        if elapsed < ALERT_COOLDOWN_SECONDS:
-            return ALERT_COOLDOWN_SECONDS - elapsed
-        return None
+        if ALERT_COOLDOWN_SECONDS > 0 and last is not None:
+            elapsed = (now - last).total_seconds()
+            if elapsed < ALERT_COOLDOWN_SECONDS:
+                return ALERT_COOLDOWN_SECONDS - elapsed, last
+        _alert_cooldowns[alert_type] = now
+        return None, last
+
+
+def _release_cooldown(alert_type: str, previous: Optional[datetime]) -> None:
+    with _cooldown_lock:
+        if previous is None:
+            _alert_cooldowns.pop(alert_type, None)
+        else:
+            _alert_cooldowns[alert_type] = previous
 
 
 def _is_on_cooldown(alert_type: str) -> bool:
-    return _cooldown_remaining(alert_type) is not None
+    if ALERT_COOLDOWN_SECONDS <= 0:
+        return False
+    with _cooldown_lock:
+        last = _alert_cooldowns.get(alert_type)
+        if last is None:
+            return False
+        return (datetime.now(timezone.utc) - last).total_seconds() < ALERT_COOLDOWN_SECONDS
 
 
 def _mark_sent(alert_type: str) -> None:
@@ -135,7 +157,7 @@ async def send_telegram_alert(
     if not has_channels:
         logger.warning("No notification channels configured — recording alert in DB only")
 
-    remaining = _cooldown_remaining(alert_type)
+    remaining, prev_cooldown = _try_claim_cooldown(alert_type)
     if remaining is not None:
         logger.info(
             "Alert '%s' suppressed — cooldown active (%.0fs remaining)",
@@ -178,8 +200,8 @@ async def send_telegram_alert(
             delivery_status = "sent"
             logger.info("Discord webhook sent: %s", alert_type)
 
-    if delivery_status == "sent":
-        _mark_sent(alert_type)
+    if delivery_status != "sent":
+        _release_cooldown(alert_type, prev_cooldown)
 
     _save_alert(alert_type, severity, message, ai_analysis, delivery_status)
     return delivery_status == "sent"
