@@ -56,10 +56,9 @@ def collect_metrics() -> dict:
     disk_used_gb = disk.used / (1024 ** 3)
     disk_percent = disk.percent
 
-    net = psutil.net_io_counters()
-    now = time.time()
-
     with _net_lock:
+        net = psutil.net_io_counters()
+        now = time.monotonic()
         if net is None:
             net_bytes_sent_rate = 0.0
             net_bytes_recv_rate = 0.0
