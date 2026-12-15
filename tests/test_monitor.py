@@ -101,3 +101,18 @@ def test_collect_metrics_fallbacks(monkeypatch):
     assert metrics["swap_percent"] == 0.0
     assert metrics["ram_percent"] == 50.0
     assert metrics["disk_percent"] == 40.0
+
+
+def test_check_thresholds_warning_boundaries():
+    alerts = check_thresholds(
+        {
+            "cpu_percent": 80.0,
+            "ram_percent": 85.0,
+            "ram_used_mb": 2048.0,
+            "disk_percent": 85.0,
+            "disk_used_gb": 85.0,
+            "disk_total_gb": 100.0,
+        }
+    )
+    types = {a["alert_type"] for a in alerts}
+    assert types == {"cpu_high", "ram_high", "disk_high"}
