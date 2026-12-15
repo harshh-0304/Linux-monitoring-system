@@ -17,7 +17,9 @@ export async function fetchHealthCheck(): Promise<HealthCheck> {
 export async function fetchReadiness(): Promise<ReadinessCheck> {
   return apiCall(
     async () => {
-      const { data } = await apiClient.get<ReadinessCheck>("/readyz");
+      const { data } = await apiClient.get<ReadinessCheck>("/readyz", {
+        validateStatus: (status) => status === 200 || status === 503,
+      });
       return data;
     },
     mockReadiness

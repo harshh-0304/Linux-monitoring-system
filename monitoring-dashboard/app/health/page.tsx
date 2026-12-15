@@ -147,10 +147,28 @@ export default function HealthPage() {
                 <span
                   className={cn(
                     "font-medium",
-                    aiAnalysis?.severity !== "none" ? "text-amber-400" : getStatusColor(!aiLoading)
+                    aiLoading
+                      ? "text-gray-400"
+                      : aiAnalysis?.status === "ok"
+                      ? aiAnalysis.severity !== "none"
+                        ? "text-amber-400"
+                        : "text-emerald-400"
+                      : aiAnalysis?.status === "pending"
+                      ? "text-gray-400"
+                      : aiAnalysis?.status === "rate_limited"
+                      ? "text-amber-400"
+                      : "text-red-400"
                   )}
                 >
-                  {aiLoading ? "Checking..." : aiAnalysis ? "Connected" : "Unavailable"}
+                  {aiLoading
+                    ? "Checking..."
+                    : aiAnalysis?.status === "ok"
+                    ? "Connected"
+                    : aiAnalysis?.status === "pending"
+                    ? "Pending"
+                    : aiAnalysis?.status === "rate_limited"
+                    ? "Rate Limited"
+                    : "Unavailable"}
                 </span>
               </div>
               <div className="flex justify-between">
