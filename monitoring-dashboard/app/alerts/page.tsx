@@ -83,6 +83,22 @@ export default function AlertsPage() {
           </Button>
         </div>
 
+        {(testAlertMutation.isError || testAlertMutation.isSuccess) && (
+          <div
+            className={`rounded-lg border px-4 py-2.5 text-xs ${
+              testAlertMutation.isError
+                ? "border-red-500/30 bg-red-500/10 text-red-300"
+                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+            }`}
+          >
+            {testAlertMutation.isError
+              ? testAlertMutation.error instanceof Error
+                ? testAlertMutation.error.message
+                : "Failed to send test alert"
+              : "Test alert sent."}
+          </div>
+        )}
+
         {/* Table */}
         <AlertTable
           alerts={alerts}

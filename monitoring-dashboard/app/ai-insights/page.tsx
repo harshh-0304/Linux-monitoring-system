@@ -38,15 +38,20 @@ export default function AIInsightsPage() {
             variant="primary"
             size="sm"
             icon={<Sparkles className="h-4 w-4" />}
-            onClick={async () => {
-              await triggerMutation.mutateAsync();
-              refetch();
-            }}
+            onClick={() => triggerMutation.mutate()}
             loading={triggerMutation.isPending}
           >
             Run Analysis
           </Button>
         </div>
+
+        {triggerMutation.isError && (
+          <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+            {triggerMutation.error instanceof Error
+              ? triggerMutation.error.message
+              : "Failed to run AI analysis"}
+          </div>
+        )}
 
         {/* Stats row */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -94,10 +99,7 @@ export default function AIInsightsPage() {
           isLoading={isLoading}
           isError={isError}
           onRetry={() => refetch()}
-          onAnalyzeNow={async () => {
-            await triggerMutation.mutateAsync();
-            refetch();
-          }}
+          onAnalyzeNow={() => triggerMutation.mutate()}
           isAnalyzing={triggerMutation.isPending}
         />
 
