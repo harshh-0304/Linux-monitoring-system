@@ -86,7 +86,7 @@ export function StatCard({
               trend.positive ? "text-emerald-400" : "text-red-400"
             )}
           >
-            {trend.positive ? "+" : ""}
+            {trend.value > 0 ? "+" : ""}
             {trend.value.toFixed(1)}%
           </span>
           <span className="text-xs text-gray-500">vs last period</span>
