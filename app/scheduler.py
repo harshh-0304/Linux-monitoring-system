@@ -113,11 +113,8 @@ def _run_retention_job():
 
 
 def start_scheduler():
-    global _scheduler
     if _scheduler.running:
         return
-    if _scheduler.state == 2:
-        _scheduler = BackgroundScheduler(timezone="UTC")
 
     _scheduler.add_job(
         _run_collection_job,
@@ -158,6 +155,8 @@ def start_scheduler():
 
 
 def stop_scheduler():
+    global _scheduler
     if _scheduler.running:
         _scheduler.shutdown(wait=True)
+        _scheduler = BackgroundScheduler(timezone="UTC")
         logger.info("Scheduler stopped")
