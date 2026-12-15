@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 import psutil
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy import case, desc, func
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -68,6 +68,11 @@ class MetricResponse(BaseModel):
 
     model_config = {"from_attributes": True}
 
+    @field_validator("timestamp", mode="after")
+    @classmethod
+    def _ensure_timestamp_utc(cls, value: datetime) -> datetime:
+        return _normalize_utc(value)
+
 
 class AlertResponse(BaseModel):
     id: int
@@ -81,6 +86,11 @@ class AlertResponse(BaseModel):
     resolved_at: Optional[datetime] = None
 
     model_config = {"from_attributes": True}
+
+    @field_validator("timestamp", "resolved_at", mode="after")
+    @classmethod
+    def _ensure_dates_utc(cls, value: Optional[datetime]) -> Optional[datetime]:
+        return _normalize_utc(value) if value is not None else None
 
 
 class AlertStatsResponse(BaseModel):
@@ -406,7 +416,7 @@ def export_metrics(
         data = [
             {
                 "id": s.id,
-                "timestamp": s.timestamp.isoformat(),
+                "timestamp": _normalize_utc(s.timestamp).isoformat(),
                 "cpu_percent": s.cpu_percent,
                 "cpu_count": s.cpu_count,
                 "ram_total_mb": s.ram_total_mb,
@@ -446,7 +456,7 @@ def export_metrics(
 
         for s in snapshots:
             writer.writerow([
-                _escape_csv_cell(s.timestamp.isoformat()),
+                _escape_csv_cell(_normalize_utc(s.timestamp).isoformat()),
                 s.cpu_percent,
                 s.cpu_count,
                 s.ram_total_mb,
