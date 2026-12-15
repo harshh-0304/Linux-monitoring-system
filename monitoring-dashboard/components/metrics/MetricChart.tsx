@@ -28,6 +28,8 @@ interface MetricChartProps {
   unit?: string;
   height?: number;
   yAxisLabel?: string;
+  yAxisWidth?: number;
+  valueFormatter?: (value: number) => string;
 }
 
 const CustomTooltip = ({
@@ -35,19 +37,21 @@ const CustomTooltip = ({
   payload,
   label,
   unit,
+  valueFormatter,
 }: {
   active?: boolean;
   payload?: { value: number }[];
   label?: string;
   unit: string;
+  valueFormatter?: (value: number) => string;
 }) => {
   if (!active || !payload?.length) return null;
+  const val = payload[0].value;
   return (
     <div className="rounded-[6px] border border-[#ebebeb] bg-white px-3 py-2 shadow-[0_2px_4px_rgba(0,0,0,0.05)]">
       <p className="text-xs text-[#8f8f8f] uppercase font-mono tracking-wider">{label}</p>
       <p className="text-sm font-semibold text-[#171717]">
-        {payload[0].value.toFixed(1)}
-        {unit}
+        {valueFormatter ? valueFormatter(val) : `${val.toFixed(1)}${unit}`}
       </p>
     </div>
   );
@@ -65,25 +69,30 @@ export function MetricChart({
   unit = "%",
   height = 300,
   yAxisLabel,
+  yAxisWidth = 40,
+  valueFormatter,
 }: MetricChartProps) {
   const chartData = useMemo(() => {
     if (!data || data.length === 0) return [];
 
-    const chronological = [...data].sort(
-      (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)
-    );
+    const valid = data
+      .map((d) => ({ item: d, ts: Date.parse(d.timestamp) }))
+      .filter((entry) => Number.isFinite(entry.ts))
+      .sort((a, b) => a.ts - b.ts);
 
+    if (valid.length === 0) return [];
+
+    const showDate = valid[valid.length - 1].ts - valid[0].ts > 86_400_000;
     const maxPoints = 100;
-    const step = Math.max(1, Math.ceil(chronological.length / maxPoints));
+    const step = Math.max(1, Math.ceil(valid.length / maxPoints));
 
-    return chronological
-      .filter(
-        (_, i) => i === 0 || i === chronological.length - 1 || i % step === 0
-      )
-      .map((d) => {
-        const raw = Number(d[dataKey]);
+    return valid
+      .filter((_, i) => i === 0 || i === valid.length - 1 || i % step === 0)
+      .map(({ item, ts }) => {
+        const raw = Number(item[dataKey]);
         return {
-          time: new Date(d.timestamp).toLocaleTimeString("en-US", {
+          time: new Date(ts).toLocaleString("en-US", {
+            ...(showDate ? { month: "short", day: "numeric" } : {}),
             hour: "2-digit",
             minute: "2-digit",
           }),
@@ -108,7 +117,7 @@ export function MetricChart({
     );
   }
 
-  if (!data || data.length === 0) {
+  if (chartData.length === 0) {
     return (
       <GlassCard className="p-5">
         <h3 className="text-sm font-semibold text-[#171717] mb-4">{title}</h3>
@@ -123,8 +132,10 @@ export function MetricChart({
   const values = chartData.map((d) => d.value);
   const rawMin = Math.floor(Math.min(...values) * 0.95);
   const rawMax = Math.ceil(Math.max(...values) * 1.05);
-  const minVal = rawMin;
-  const maxVal = rawMax <= rawMin ? rawMin + 1 : rawMax;
+  const minBound = unit === "%" ? Math.max(0, rawMin) : rawMin;
+  const maxRaw = rawMax <= minBound ? minBound + 1 : rawMax;
+  const maxVal = unit === "%" ? Math.min(100, maxRaw) : maxRaw;
+  const minVal = minBound >= maxVal ? maxVal - 1 : minBound;
 
   return (
     <GlassCard className="p-5">
@@ -159,11 +170,12 @@ export function MetricChart({
             <YAxis
               domain={[minVal, maxVal]}
               tick={{ fill: "#8f8f8f", fontSize: 11 }}
+              tickFormatter={valueFormatter}
               axisLine={false}
               tickLine={false}
-              width={40}
+              width={yAxisWidth}
             />
-            <Tooltip content={<CustomTooltip unit={unit} />} />
+            <Tooltip content={<CustomTooltip unit={unit} valueFormatter={valueFormatter} />} />
             <Area
               type="monotone"
               dataKey="value"

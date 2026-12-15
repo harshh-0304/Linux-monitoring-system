@@ -9,7 +9,7 @@ import { StatCard } from "@/components/ui/StatCard";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Cpu, MemoryStick, HardDrive, Activity } from "lucide-react";
-import { formatNumber } from "@/lib/utils";
+import { formatBytesPerSec, formatNumber } from "@/lib/utils";
 
 export default function MetricsPage() {
   const [timeRange, setTimeRange] = useState(1);
@@ -127,8 +127,10 @@ export default function MetricsPage() {
               dataKey="net_bytes_sent"
               color="#06b6d4"
               gradientId="netGradient"
-              unit=" B/s"
-              yAxisLabel="Bytes/s"
+              unit=""
+              yAxisWidth={64}
+              valueFormatter={formatBytesPerSec}
+              yAxisLabel="Throughput"
             />
           </div>
         )}
