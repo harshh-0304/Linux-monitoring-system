@@ -123,7 +123,7 @@ def analyze_metrics(db: Session | None = None) -> dict:
         prompt = _build_prompt(snapshots)
         genai.configure(api_key=GOOGLE_API_KEY)
         model = genai.GenerativeModel(AI_MODEL)
-        response = model.generate_content(prompt)
+        response = model.generate_content(prompt, request_options={"timeout": 30})
 
         raw = getattr(response, "text", None) or ""
         if not raw.strip():
@@ -168,19 +168,27 @@ def _parse_ai_response(text: str) -> dict:
     if not isinstance(text, str) or not text.strip():
         return result
 
+    active_field: Optional[str] = None
+    multiline_fields = {"summary", "analysis", "recommended_action"}
+
     for line in text.strip().splitlines():
         clean_line = line.strip().replace("**", "")
+        if not clean_line:
+            continue
         if clean_line.startswith("ANOMALY_DETECTED:"):
             val = clean_line.split(":", 1)[1].strip().upper()
             result["anomaly_detected"] = val == "YES"
+            active_field = None
         elif clean_line.startswith("SEVERITY:"):
             val = clean_line.split(":", 1)[1].strip().lower()
             if val in ("none", "warning", "critical"):
                 result["severity"] = val
+            active_field = None
         elif clean_line.startswith("RISK_LEVEL:"):
             val = clean_line.split(":", 1)[1].strip().lower()
             if val in ("low", "medium", "high", "critical"):
                 result["risk_level"] = val
+            active_field = None
         elif clean_line.startswith("CONFIDENCE_SCORE:"):
             val = clean_line.split(":", 1)[1].strip().rstrip("%")
             try:
@@ -189,12 +197,19 @@ def _parse_ai_response(text: str) -> dict:
                     result["confidence_score"] = max(0, min(100, int(parsed)))
             except (ValueError, OverflowError):
                 pass
+            active_field = None
         elif clean_line.startswith("SUMMARY:"):
             result["summary"] = clean_line.split(":", 1)[1].strip()
+            active_field = "summary"
         elif clean_line.startswith("ANALYSIS:"):
             result["analysis"] = clean_line.split(":", 1)[1].strip()
+            active_field = "analysis"
         elif clean_line.startswith("RECOMMENDED_ACTION:"):
             result["recommended_action"] = clean_line.split(":", 1)[1].strip()
+            active_field = "recommended_action"
+        elif active_field in multiline_fields:
+            prev = result[active_field]
+            result[active_field] = f"{prev}\n{clean_line}" if prev else clean_line
 
     if result["risk_level"] == "low":
         if result["severity"] == "critical":
