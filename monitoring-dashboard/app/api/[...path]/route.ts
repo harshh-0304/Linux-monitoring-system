@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const UPSTREAM_TIMEOUT_MS = 30_000;
+const UPSTREAM_TIMEOUT_MS = 35_000;
 const HOP_BY_HOP_HEADERS = new Set([
   "connection",
   "keep-alive",
@@ -27,7 +27,14 @@ async function handleProxy(
   context: { params: Promise<{ path: string[] }> }
 ): Promise<NextResponse> {
   const { path } = await context.params;
-  if (!Array.isArray(path) || path.some((segment) => segment === "..")) {
+  if (
+    !Array.isArray(path) ||
+    path.length === 0 ||
+    path.some((segment) => {
+      const normalized = segment.trim();
+      return !normalized || normalized === "." || normalized === ".." || normalized.includes("/");
+    })
+  ) {
     return NextResponse.json({ detail: "Invalid API path" }, { status: 400 });
   }
 
@@ -75,14 +82,16 @@ async function handleProxy(
     }
 
     const payload = await upstreamRes.arrayBuffer();
+    responseHeaders.set("x-content-type-options", "nosniff");
     return new NextResponse(payload, {
       status: upstreamRes.status,
       headers: responseHeaders,
     });
-  } catch {
+  } catch (err) {
+    const isTimeout = err instanceof DOMException && err.name === "AbortError";
     return NextResponse.json(
-      { detail: "Upstream API unreachable" },
-      { status: 502 }
+      { detail: isTimeout ? "Upstream API timed out" : "Upstream API unreachable" },
+      { status: isTimeout ? 504 : 502 }
     );
   } finally {
     clearTimeout(timer);

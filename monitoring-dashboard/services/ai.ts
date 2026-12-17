@@ -15,7 +15,9 @@ export async function getLatestAIAnalysis(): Promise<AIAnalysis> {
 export async function triggerAIAnalysis(): Promise<AIAnalysis> {
   return apiCall(
     async () => {
-      const { data } = await apiClient.post<AIAnalysis>("/ai/analyze");
+      const { data } = await apiClient.post<AIAnalysis>("/ai/analyze", undefined, {
+        timeout: 35_000,
+      });
       return data;
     },
     mockAIAnalysis
