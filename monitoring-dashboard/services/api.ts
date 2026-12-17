@@ -61,6 +61,11 @@ apiClient.interceptors.response.use(
     if (error?.response) {
       return Promise.reject(new Error(extractApiErrorMessage(error.response.data)));
     }
+    if (error?.code === "ECONNABORTED") {
+      return Promise.reject(
+        new Error("Request timed out. The backend took too long to respond.")
+      );
+    }
     if (error?.request) {
       return Promise.reject(
         new Error("No response from server. Check if the backend is running.")
