@@ -576,7 +576,11 @@ def get_alert_stats(
 
 @app.post("/metrics/collect", summary="Manually trigger a metric collection")
 def trigger_collection():
-    snapshot = collect_and_save()
+    try:
+        snapshot = collect_and_save()
+    except SQLAlchemyError as exc:
+        logger.error("Manual metric collection failed: %s", exc)
+        raise HTTPException(status_code=503, detail="Database unavailable during metric collection")
     return {
         "message": "Metrics collected",
         "snapshot_id": snapshot.id,
@@ -660,7 +664,7 @@ async def send_test_alert():
 def get_system_info():
     boot_timestamp = psutil.boot_time()
     boot_dt = datetime.fromtimestamp(boot_timestamp, tz=timezone.utc)
-    uptime = time.time() - boot_timestamp
+    uptime = max(0.0, time.time() - boot_timestamp)
     ram = psutil.virtual_memory()
 
     return SystemInfoResponse(
