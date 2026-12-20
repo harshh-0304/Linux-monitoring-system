@@ -21,7 +21,8 @@ export function formatBytesPerSec(bytesPerSec: number): string {
 
 export function formatPct(value: number, decimals = 1): string {
   if (!Number.isFinite(value)) return "0.0%";
-  return `${value.toFixed(decimals)}%`;
+  const precision = Math.max(0, Math.min(20, decimals));
+  return `${value.toFixed(precision)}%`;
 }
 
 export function formatNumber(value: number, decimals = 0): string {
@@ -37,6 +38,7 @@ export function getPercentColor(
   warningThreshold: number,
   criticalThreshold: number
 ): string {
+  if (!Number.isFinite(value)) return "text-zinc-400";
   if (value >= criticalThreshold) return "text-red-400";
   if (value >= warningThreshold) return "text-amber-400";
   return "text-emerald-400";
@@ -66,6 +68,7 @@ export function timeAgo(timestamp: string): string {
 }
 
 export function truncate(str: string, maxLen: number): string {
+  if (!str || maxLen <= 0) return "";
   if (str.length <= maxLen) return str;
   return str.slice(0, maxLen) + "...";
 }
