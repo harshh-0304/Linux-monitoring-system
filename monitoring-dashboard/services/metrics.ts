@@ -30,17 +30,16 @@ export async function fetchLiveMetrics(): Promise<Omit<MetricSnapshot, "id">> {
 export async function fetchMetricsHistory(
   params?: MetricsQueryParams
 ): Promise<MetricSnapshot[]> {
+  const hours = Math.max(1, params?.hours ?? 1);
+  const limit = Math.max(1, Math.min(5000, params?.limit ?? 100));
   return apiCall(
     async () => {
       const { data } = await apiClient.get<MetricSnapshot[]>("/metrics", {
-        params: {
-          hours: params?.hours ?? 1,
-          limit: params?.limit ?? 100,
-        },
+        params: { hours, limit },
       });
       return data;
     },
-    () => mockMetricHistory(params?.hours ?? 1, params?.limit ?? 100)
+    () => mockMetricHistory(hours, limit)
   );
 }
 
@@ -48,14 +47,15 @@ export async function fetchMetricsHistory(
 export async function fetchMetricsStats(
   params?: StatsQueryParams
 ): Promise<StatsResponse> {
+  const hours = Math.max(1, params?.hours ?? 24);
   return apiCall(
     async () => {
       const { data } = await apiClient.get<StatsResponse>("/metrics/stats", {
-        params: { hours: params?.hours ?? 24 },
+        params: { hours },
       });
       return data;
     },
-    () => mockStats(params?.hours ?? 24)
+    () => mockStats(hours)
   );
 }
 

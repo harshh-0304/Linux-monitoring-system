@@ -6,17 +6,18 @@ import { mockAlerts } from "@/lib/mock-data";
 export async function fetchAlerts(
   params?: AlertQueryParams
 ): Promise<Alert[]> {
+  const hours = Math.max(1, params?.hours ?? 24);
   return apiCall(
     async () => {
       const { data } = await apiClient.get<Alert[]>("/alerts", {
         params: {
-          hours: params?.hours ?? 24,
+          hours,
           ...(params?.severity ? { severity: params.severity } : {}),
         },
       });
       return data;
     },
-    () => mockAlerts(params?.hours ?? 24, params?.severity)
+    () => mockAlerts(hours, params?.severity)
   );
 }
 
@@ -57,9 +58,10 @@ export async function resolveAlert(alertId: number): Promise<Alert> {
 
 // ── GET /alerts/stats — Alert triage statistics ──
 export async function fetchAlertStats(hours = 24) {
+  const safeHours = Math.max(1, hours);
   return apiCall(
     async () => {
-      const { data } = await apiClient.get(`/alerts/stats`, { params: { hours } });
+      const { data } = await apiClient.get(`/alerts/stats`, { params: { hours: safeHours } });
       return data;
     },
     () => ({
@@ -69,7 +71,7 @@ export async function fetchAlertStats(hours = 24) {
       critical_alerts: 0,
       warning_alerts: 0,
       alert_types_breakdown: {},
-      period_hours: hours,
+      period_hours: safeHours,
     })
   );
 }
