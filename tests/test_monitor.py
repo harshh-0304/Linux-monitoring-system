@@ -190,3 +190,21 @@ def test_multiline_ai_parse_and_safe_alert_helpers(monkeypatch):
     assert rem1 is None
     assert rem2 is not None and rem2 > 0
     reset_cooldowns()
+
+
+def test_manual_collect_handles_db_error_and_uptime_clamped(monkeypatch):
+    import app.main as main_module
+
+    def failing_collect():
+        raise SQLAlchemyError("db locked")
+
+    monkeypatch.setattr(main_module, "collect_and_save", failing_collect)
+    monkeypatch.setattr(main_module.psutil, "boot_time", lambda: main_module.time.time() + 120)
+
+    client = TestClient(app)
+    collect_res = client.post("/metrics/collect")
+    assert collect_res.status_code == 503
+
+    info_res = client.get("/system/info")
+    assert info_res.status_code == 200
+    assert info_res.json()["uptime_seconds"] == 0.0
