@@ -34,10 +34,11 @@ export async function fetchTopProcesses(
   sortBy: "cpu" | "memory" = "cpu",
   limit = 10
 ): Promise<ProcessInfo[]> {
+  const safeLimit = Math.max(1, Math.min(50, limit));
   return apiCall(
     async () => {
       const { data } = await apiClient.get<ProcessInfo[]>("/system/processes", {
-        params: { sort_by: sortBy, limit },
+        params: { sort_by: sortBy, limit: safeLimit },
       });
       return data;
     },
