@@ -6,7 +6,9 @@ import { mockHealthCheck, mockReadiness } from "@/lib/mock-data";
 export async function fetchHealthCheck(): Promise<HealthCheck> {
   return apiCall(
     async () => {
-      const { data } = await apiClient.get<HealthCheck>("/");
+      const { data } = await apiClient.get<HealthCheck>("/", {
+        timeout: 5_000,
+      });
       return data;
     },
     mockHealthCheck
@@ -18,6 +20,7 @@ export async function fetchReadiness(): Promise<ReadinessCheck> {
   return apiCall(
     async () => {
       const { data } = await apiClient.get<ReadinessCheck>("/readyz", {
+        timeout: 5_000,
         validateStatus: (status) => status === 200 || status === 503,
       });
       return data;
