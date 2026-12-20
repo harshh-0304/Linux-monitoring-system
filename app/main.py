@@ -713,7 +713,7 @@ def get_top_processes(
                     cmdline = cmdline[:117] + "..."
                 created = ""
                 if info.get("create_time"):
-                    created = datetime.fromtimestamp(info["create_time"], tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                    created = datetime.fromtimestamp(info["create_time"], tz=timezone.utc).isoformat()
 
                 procs.append(
                     ProcessInfo(
