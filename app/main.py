@@ -762,6 +762,7 @@ def get_disk_partitions():
             )
         except (PermissionError, OSError):
             continue
+    partitions.sort(key=lambda item: item.mountpoint)
     return partitions
 
 
@@ -797,6 +798,7 @@ def get_network_details():
             )
         )
 
+    interfaces.sort(key=lambda item: item.interface)
     states: dict[str, int] = {}
     total_conns = 0
     try:
